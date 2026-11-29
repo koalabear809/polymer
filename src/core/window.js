@@ -22,6 +22,7 @@ defvar('mode-line-segments', [], {
 let nextId = 1;
 let root = null;     // { type: 'leaf', window } | { type: 'split', dir: 'row'|'column', children, weights }
 let selected = null; // Window
+let lastNormal = null; // most recently selected window that isn't dedicated
 let container = null;
 let layoutDirty = true;
 
@@ -32,6 +33,10 @@ export class Window {
     // Each window has its own point; the selected window's point is the buffer's point.
     this.point = new Marker(buffer, buffer.point.pos, buffer.point.insertionType);
     this.prevBuffers = [];   // for quit-window / previous-buffer
+    // A dedicated window (a sidebar) only ever shows its own buffer: asking it to show
+    // another one shows that buffer in a normal window instead.
+    this.dedicated = false;
+    this.sidebarId = null;
     this.scrollTop = 0;
     this.scrollLeft = 0;
     this.renderedBuffer = null;
@@ -68,6 +73,7 @@ export const selectedWindow = () => selected;
 
 export function selectWindow(win) {
   if (!findLeaf(root, win)) throw new PolymerError('error', 'Window is not live');
+  if (!win.dedicated) lastNormal = win;
   if (selected !== win) {
     if (selected?.buffer?.live) selected.point.set(selected.buffer.point.pos, selected.buffer);
     selected = win;
@@ -85,17 +91,41 @@ export function initWindows(el, buffer) {
   const w = new Window(buffer);
   root = leaf(w);
   selected = w;
+  lastNormal = w;
   setBuffer(buffer);
   layoutDirty = true;
   scheduleRedisplay();
   window.addEventListener('resize', () => scheduleRedisplay());
 }
 
-/** Show `buffer` in `win` (default: selected window). */
+/**
+ * The window to show buffers in instead of the dedicated window `win`: the most recently
+ * selected normal window, else any normal window, else a new one split off `win`.
+ */
+export function normalWindow(win = selected) {
+  if (!win?.dedicated) return win;
+  if (lastNormal && lastNormal.live && !lastNormal.dedicated) return lastNormal;
+  const other = windowList().find((w) => !w.dedicated);
+  if (other) return other;
+  const nw = splitWindow(win, 'right');
+  nw.prevBuffers = [];
+  return nw;
+}
+
+/**
+ * Show `buffer` in `win` (default: selected window). A dedicated window keeps its buffer:
+ * the buffer goes to a normal window instead, which is selected if `win` was.
+ */
 export function setWindowBuffer(win, buffer) {
   const b = getBuffer(buffer);
   if (!b) throw new PolymerError('error', `No such buffer: ${buffer}`);
   if (win.buffer === b) return;
+  if (win.dedicated && win.buffer?.live) {
+    const target = normalWindow(win);
+    setWindowBuffer(target, b);
+    if (win === selected) selectWindow(target);
+    return;
+  }
   if (win.buffer) {
     win.prevBuffers = [win.buffer, ...win.prevBuffers.filter((x) => x !== win.buffer && x !== b)].slice(0, 50);
   }
@@ -118,7 +148,7 @@ export function displayBuffer(buffer, { select = true, otherWindow = false } = {
   let win = windowList().find((w) => w.buffer === b);
   if (!win) {
     if (otherWindow) {
-      const others = windowList().filter((w) => w !== selected);
+      const others = windowList().filter((w) => w !== selected && !w.dedicated);
       win = others[0];
       if (!win) {
         win = splitWindow(selected, 'below');
@@ -223,6 +253,8 @@ export function windowConfiguration() {
         scrollTop: w.scrollTop ?? 0,
         selected: w === selected,
         prevBuffers: [...w.prevBuffers],
+        dedicated: w.dedicated,
+        sidebarId: w.sidebarId,
       };
     }
     return { type: 'split', dir: node.dir, weights: [...node.weights], children: node.children.map(snap) };
@@ -246,6 +278,7 @@ export function setWindowConfiguration(config, fallback) {
       w.point.set(live ? n.point : buf.point.pos);
       w.scrollTop = live ? n.scrollTop ?? 0 : 0;
       w.prevBuffers = (n.prevBuffers ?? []).filter((b) => b.live && b !== buf);
+      if (live && n.dedicated) { w.dedicated = true; w.sidebarId = n.sidebarId ?? null; }
       if (n.selected) sel = w;
       return leaf(w);
     }
@@ -255,6 +288,7 @@ export function setWindowConfiguration(config, fallback) {
   root = build(config);
   const target = sel ?? windowList()[0];
   selected = target;
+  lastNormal = target.dedicated ? windowList().find((w) => !w.dedicated) ?? null : target;
   target.buffer.point.set(target.point.pos);
   setBuffer(target.buffer);
   bumpBuffer(target.buffer);
@@ -314,6 +348,7 @@ export function windowInDirection(dir, win = selected) {
 
 /** Return to the previous buffer shown in `win`. */
 export function switchToPrevBuffer(win = selected, { bury = false } = {}) {
+  if (win.dedicated) return null;
   const cur = win.buffer;
   const prev = win.prevBuffers.find((b) => b.live && b !== cur)
     ?? bufferList().find((b) => b !== cur && !windowList().some((w) => w.buffer === b));
@@ -327,6 +362,11 @@ export function switchToPrevBuffer(win = selected, { bury = false } = {}) {
 export function replaceBufferInWindows(buf) {
   for (const w of windowList()) {
     if (w.buffer !== buf) continue;
+    if (w.dedicated) {
+      if (windowList().length > 1) { deleteWindow(w); continue; }
+      w.dedicated = false; // the sole window: let it show something else
+      w.sidebarId = null;
+    }
     w.prevBuffers = w.prevBuffers.filter((b) => b !== buf && b.live);
     const next = w.prevBuffers[0] ?? bufferList().find((b) => b !== buf);
     if (next) setWindowBuffer(w, next);
@@ -512,6 +552,23 @@ export function resizeWindow(win = selected, lines = 1, horizontal = false) {
   const { cw, lh } = viewMetrics();
   const unit = horizontal ? cw : lh;
   return Math.round(transfer(parent, index, j, lines * unit) / unit);
+}
+
+/**
+ * Size a freshly split window to `px` pixels wide, out of `pairPx`: the width it and its
+ * neighbour share. Works before layout, by setting the split's weights.
+ */
+export function setWindowWidth(win, px, pairPx) {
+  const s = sizingSplit(win, true);
+  if (!s || !(pairPx > 0)) return;
+  const { parent, index } = s;
+  const j = index < parent.children.length - 1 ? index + 1 : index - 1;
+  const sum = parent.weights[index] + parent.weights[j];
+  const frac = Math.max(0.1, Math.min(0.9, px / pairPx));
+  parent.weights[index] = sum * frac;
+  parent.weights[j] = sum - parent.weights[index];
+  layoutDirty = true;
+  scheduleRedisplay();
 }
 
 /** Make `win` as large as possible in one direction (the others keep their minimum). */
