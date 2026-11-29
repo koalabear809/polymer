@@ -812,15 +812,19 @@ async function startSession(b) {
   const a = b.agent;
   const stderr = getBufferCreate(`*${a.label} log*`);
   a.logFrom = stderr.length;
+  // After agent-restart the old process's events can still arrive (killing it on Windows
+  // reports exit code 1 a moment later); only the buffer's current client may change it.
+  const current = () => a.client === client;
   const client = new AcpClient({ ...a.def, cwd: a.cwd, envRemove: [...getVarOr('agent-env-remove', [], null), ...(a.def.envRemove ?? [])] }, {
-    onUpdate: (p) => onUpdate(b, p),
-    requestPermission: (p) => requestPermission(b, p),
+    onUpdate: (p) => { if (current()) onUpdate(b, p); },
+    requestPermission: (p) => (current() ? requestPermission(b, p) : { outcome: { outcome: 'cancelled' } }),
     onStderr: (text) => {
       stderr.undoEnabled = false;
       stderr.append(text);
       if (a.turn) a.turn.stderr += text; // local command output arrives here (see finishTurn)
     },
     onExit: (code) => {
+      if (!current()) return;
       a.dead = true;
       a.busy = false;
       a.status = 'disconnected';
@@ -828,7 +832,7 @@ async function startSession(b) {
       scheduleRedraw(b);
       saveTranscript(b).catch(() => {});
     },
-    onTerminalOutput: () => scheduleRedraw(b),
+    onTerminalOutput: () => { if (current()) scheduleRedraw(b); },
   });
   a.client = client;
   a.status = 'connecting…';
