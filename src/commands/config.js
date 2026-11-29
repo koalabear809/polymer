@@ -63,7 +63,8 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
   '\`': 'previous-buffer',
 
   'f': { label: 'files' },
-  'f f': 'find-file',
+  'f f': 'dired-jump',
+  'f d': 'find-file',
   'f s': 'save-buffer',
   'f t': 'toggle-filetree',
   'f S': 'write-file',

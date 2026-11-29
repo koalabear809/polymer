@@ -259,7 +259,7 @@ src-tauri/            Rust backend (files, processes, terminals, MCP server)
 - Search: `/` `?` (incremental), `n` `N` `*` `#`; `Esc` or `:noh` clears highlights
 - Ex: `:w :q :wq :x :qa :e file :sp :vs :b name :bd`, `:%s/a/b/g`, `:g/pat/d`, `:%norm A;`,
   `:sort`, `:set ts=2 rnu`, `:reg`, `:marks`, `:js 1 + 2`, `:mode rust`
-- `SPC f d` opens **dired** on the current file's directory (cursor on the file); opening any
+- `SPC f f` opens **dired** on the current file's directory (cursor on the file); opening any
   directory does too. It's plain text, so all vim motions and `/` search work. `RET` opens
   a file in this window (or moves into a directory), `-` or `DEL` goes up a directory, `m` / `u` /
   `U` mark, `d` flags and `x` deletes flagged, `D` delete, `R` rename/move, `C` copy,
@@ -269,7 +269,7 @@ src-tauri/            Rust backend (files, processes, terminals, MCP server)
   dired or `:e`: `+`/`-` zoom, `0` fit, `1` actual size, `r`/`R` rotate, `n`/`p` next or
   previous image in the directory, `h j k l` pan (wheel scrolls, `C-wheel` zooms), `g r`
   reload. Other file types can open their own way with `defineFileHandler`.
-- `SPC f f` find file: `RET` opens a file, or a directory in dired; `TAB` enters a
+- `SPC f d` find file: `RET` opens a file, or a directory in dired; `TAB` enters a
   directory (on a file it shows actions); `C-l` or `DEL` at a `/` goes up;
   `SPC f s` / `Cmd-S` save, `SPC f S` save as, `SPC f r` recent files, `SPC b r` revert
 - `M-x` / `SPC :` run a command; `SPC e l` / `SPC e b` evaluate line / buffer as JavaScript

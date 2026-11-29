@@ -180,7 +180,7 @@ defcommand('dired', {
   },
 }, (dir) => dired(dir ?? getVarOr('default-directory', '/')));
 
-defcommand('dired-jump', { doc: 'Open the directory of the current file, with the cursor on that file (SPC f d).' }, () => {
+defcommand('dired-jump', { doc: 'Open the directory of the current file, with the cursor on that file (SPC f f).' }, () => {
   const b = currentBuffer();
   if (b.dired) return dired(dirname(stripSlash(b.dired.dir)) || '/', { buffer: b, focus: basename(stripSlash(b.dired.dir)) });
   if (b.file) return dired(dirname(b.file), { focus: basename(b.file) });
@@ -372,6 +372,6 @@ defineKey({ keymaps: 'dired-mode-map', states: 'visual' }, {
 });
 
 defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
-  'f d': 'dired-jump',
+  'f f': 'dired-jump',
   'o -': 'dired-jump',
 });

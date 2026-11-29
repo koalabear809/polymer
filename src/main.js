@@ -38,7 +38,8 @@ import { scheduleStartupUpdateCheck } from './updates/updates.js';
 const SCRATCH = `// Welcome to Polymer. This is *scratch*: JavaScript you can edit and evaluate.
 //
 //   Vim keys: i a o, h j k l, w b e, dw ciw yy p, v V C-v, / n, :s/a/b/g, :w, . u C-r
-//   SPC f f        find a file (RET enters dirs, C-l goes up) SPC f s   save
+//   SPC f d        find a file (RET enters dirs, C-l goes up) SPC f s   save
+//   SPC f f        dired on the current file's directory
 //   SPC b b        switch buffer      SPC w v / SPC w s   split windows
 //   M-x / SPC :    run a command      SPC h f / v / k     describe function/variable/key
 //   SPC e l        evaluate the current line   SPC e b   evaluate the whole buffer
