@@ -30,7 +30,8 @@ export function initTemplate(dir) {
 // Evaluated at startup after the built-in commands. Re-run it with
 // SPC h r r (reload-init-file): defvar, addHook, advice and defineKey are safe to re-run.
 // Everything here can also be tried in *scratch* or with M-: first.
-// Describe anything with SPC h f (functions), SPC h v (variables), SPC h k (keys).
+// Describe anything with SPC h f (functions), SPC h v (variables), SPC h k (keys);
+// list every active key binding with SPC h b.
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -110,6 +111,7 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
   'w |': 'maximize-window-horizontally',
 
   'h': { label: 'help' },
+  'h b': 'describe-bindings',
   'h f': 'describe-function',
   'h x': 'describe-command',
   'h v': 'describe-variable',

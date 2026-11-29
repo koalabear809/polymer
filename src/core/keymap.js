@@ -182,6 +182,54 @@ export function prefixEntries(nodes) {
   return [...out.values()];
 }
 
+/**
+ * Every key sequence that runs a command in the given context, as `lookupKey` would
+ * resolve it: [{ keymap, state, keys, cmd }] in priority order. Bindings shadowed by a
+ * higher-priority trie (same sequence, or a command bound to a prefix of it) are left out.
+ */
+export function activeBindings(maps, state) {
+  const out = [];
+  const nodesSeen = new Set(); // sequences with a live node in an earlier trie
+  const cmdsSeen = new Set(); // sequences bound to a command in an earlier trie
+  const seen = new Set();
+  const sep = '\u0000';
+  for (const entry of maps) {
+    const spec = typeof entry === 'string' ? { map: entry } : entry;
+    let name = spec.map;
+    while (name && !seen.has(name)) {
+      seen.add(name);
+      const km = keymaps.get(name);
+      if (!km) break;
+      for (const st of spec.states ?? expandStates(state)) {
+        const root = km.root(st);
+        if (!root) continue;
+        const nodes = [];
+        const cmds = [];
+        const visit = (node, path) => {
+          const id = path.join(sep);
+          // A command bound to a shorter prefix in an earlier trie fires first.
+          for (let i = 1; i < path.length; i++) {
+            if (cmdsSeen.has(path.slice(0, i).join(sep))) return;
+          }
+          if (node.cmd !== undefined) {
+            if (nodesSeen.has(id)) return; // an earlier trie binds or prefixes this sequence
+            nodes.push(id); cmds.push(id);
+            out.push({ keymap: name, state: st, keys: path, cmd: node.cmd });
+          } else if (node.children?.size) {
+            if (path.length) nodes.push(id);
+            for (const [k, child] of node.children) visit(child, [...path, k]);
+          }
+        };
+        visit(root, []);
+        for (const id of nodes) nodesSeen.add(id);
+        for (const id of cmds) cmdsSeen.add(id);
+      }
+      name = km.parent;
+    }
+  }
+  return out;
+}
+
 /** Find key sequences bound to `cmd`: [{ keymap, state, keys }]. */
 export function whereIs(cmd, { maps } = {}) {
   const results = [];

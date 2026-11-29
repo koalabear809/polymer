@@ -1,14 +1,17 @@
-// Self-documentation: describe-function, describe-variable, describe-key, describe-mode.
+// Self-documentation: describe-function, describe-variable, describe-key, describe-mode,
+// describe-bindings.
 
 import {
   defcommand, allFunctions, functionInfo, allVariables, variableInfo, adviceList,
 } from '../core/registry.js';
-import { whereIs } from '../core/keymap.js';
+import { whereIs, activeBindings } from '../core/keymap.js';
 import { keysToString } from '../core/keys.js';
 import { readKeySequence } from '../core/command-loop.js';
 import { completingRead } from '../core/helm/helm.js';
 import { getBufferCreate, currentBuffer } from '../core/buffer.js';
-import { setMajorMode, majorModeInfo, minorModeInfo, modeChain } from '../core/modes.js';
+import {
+  setMajorMode, majorModeInfo, minorModeInfo, modeChain, bufferKeymaps,
+} from '../core/modes.js';
 import { displayBuffer } from '../core/window.js';
 import { prin1 } from '../core/printer.js';
 import { message } from '../core/echo.js';
@@ -129,6 +132,32 @@ defcommand('describe-key', { doc: 'Read a key sequence and describe the command 
   if (typeof cmd === 'function') return showHelp(`${k} runs an anonymous function:\n\n${cmd.toString()}`);
   showHelp(`${k} runs the command ${cmd}.\n\n${describeFunctionText(cmd)}`);
 });
+
+/** Text listing every key binding active in buffer `b`, grouped by keymap and state. */
+export function describeBindingsText(b = currentBuffer()) {
+  const state = b?.state ?? 'normal';
+  const maps = b ? (b.keymapsFor?.(state) ?? bufferKeymaps(b)) : ['global'];
+  const groups = new Map();
+  for (const bnd of activeBindings(maps, state)) {
+    const title = `${bnd.keymap}${bnd.state === '*' ? '' : ` (${bnd.state})`}`;
+    if (!groups.has(title)) groups.set(title, []);
+    const cmd = typeof bnd.cmd === 'function' ? '<anonymous function>' : bnd.cmd;
+    groups.get(title).push([keysToString(bnd.keys), cmd]);
+  }
+  const lines = [`Key bindings in ${b?.name ?? 'no buffer'} (${b?.mode ?? 'no mode'}, ${state} state)`];
+  if (!groups.size) lines.push('', 'No keys are bound.');
+  for (const [title, rows] of groups) {
+    rows.sort((x, y) => x[0].localeCompare(y[0]));
+    const width = Math.min(24, Math.max(...rows.map((r) => r[0].length)));
+    lines.push('', title, '-'.repeat(title.length));
+    for (const [k, cmd] of rows) lines.push(`${k.padEnd(width)}  ${cmd}`);
+  }
+  return lines.join('\n');
+}
+
+defcommand('describe-bindings', {
+  doc: 'List every key binding active in the current buffer and vim state, grouped by keymap.',
+}, () => showHelp(describeBindingsText()));
 
 defcommand('describe-mode', { doc: 'Describe the current major mode and enabled minor modes.' }, () => {
   const b = currentBuffer();
