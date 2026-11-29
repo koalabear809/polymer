@@ -458,6 +458,31 @@ body.helm-active #echo { display: none; }
 .git-hash { color: var(--fg-muted); }
 .git-refs { color: var(--yellow); }
 .git-graph { color: var(--accent-2); }
+
+/* Commit graph (git-graph): an SVG per row over blank columns, lanes coloured gg-c0..7. */
+.lt.has-graphics { position: relative; }
+.line-graphic { position: absolute; top: 0; height: 100%; pointer-events: none; }
+.line-graphic svg { display: block; height: 100%; overflow: visible; }
+.gg-c0 { --gg: var(--term-12); }
+.gg-c1 { --gg: var(--term-13); }
+.gg-c2 { --gg: var(--term-10); }
+.gg-c3 { --gg: var(--match); }
+.gg-c4 { --gg: var(--term-14); }
+.gg-c5 { --gg: var(--term-11); }
+.gg-c6 { --gg: var(--term-9); }
+.gg-c7 { --gg: var(--term-5); }
+.gg-edge { fill: none; stroke: var(--gg); stroke-width: 2; stroke-linecap: round; }
+.gg-dot { fill: var(--gg); stroke: var(--gg); stroke-width: 2; }
+.gg-dot.gg-head { fill: var(--bg); }
+.gg-dot.gg-uncommitted, .gg-edge.gg-uncommitted { fill: var(--bg); stroke: var(--fg-dim); stroke-dasharray: 2 2; }
+.gg-ref { color: var(--gg); background: color-mix(in srgb, var(--gg) 18%, var(--bg)); border-radius: 3px; }
+.gg-ref.gg-ref-head { font-weight: bold; text-decoration: underline; }
+.gg-ref.gg-ref-remote { color: color-mix(in srgb, var(--gg) 65%, var(--fg-dim)); background: color-mix(in srgb, var(--gg) 9%, var(--bg)); }
+.gg-tag { color: var(--yellow); background: color-mix(in srgb, var(--yellow) 15%, var(--bg)); border-radius: 3px; }
+.gg-subject { color: var(--fg); }
+.gg-uncommitted-text { color: var(--fg-muted); font-style: italic; }
+.gg-date { color: var(--fg-muted); }
+.gg-author { color: var(--accent); }
 .git-dim { color: var(--fg-dim); }
 .git-file { color: var(--fg); }
 .git-file-status { color: var(--fg-muted); }

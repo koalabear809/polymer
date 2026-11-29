@@ -130,6 +130,9 @@ plain text, so vim motions and search work; commands act on the line at point.
 - The commit buffer: `C-c C-c` or `ZZ` commits, `C-c C-k` or `ZQ` cancels
 - From any file: `SPC g S` / `SPC g U` stage or unstage it, `SPC g L` its history,
   `SPC g l` the log, `SPC g c` commit, `SPC g b` checkout, `SPC g p` push
+- Commit graph (`SPC g G`, or `l g` in status): every branch as coloured lanes with
+  merge curves, branch and tag labels, date, author and hash. Uncommitted changes show
+  above HEAD. `RET` shows the commit, `a` toggles all branches / HEAD only, `g r` refreshes
 
 ## Agents (ACP)
 

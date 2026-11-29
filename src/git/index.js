@@ -3,6 +3,7 @@
 import './git.js';
 import './status.js';
 import './ops.js';
+import './graph.js';
 import './keys.js';
 import { defineBufferSerializer } from '../persp/persp.js';
 import { statusBuffer } from './status.js';

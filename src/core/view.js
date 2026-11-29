@@ -151,6 +151,7 @@ function lineDecorations(buf, line, start, text) {
   const virtual = [];  // { at, text, face, before }
   const lineFaces = [];
   const images = [];    // { src, alt }: pictures shown below the line
+  const graphics = [];  // { svg, at }: drawings over the line's text (see renderLineText)
   for (const ov of overlaysIn(buf, start, end)) {
     const p = ov.props;
     if (p.lineFace) lineFaces.push(p.lineFace);
@@ -172,6 +173,9 @@ function lineDecorations(buf, line, start, text) {
         // { lineFace } styles the whole line (full width), like an overlay's lineFace.
         if (x.lineFace) lineFaces.push(x.lineFace);
         else if (x.image) images.push(x.image);
+        // { svg: '<svg ...>', at }: a drawing laid over the text from column `at` (default 0),
+        // e.g. a commit graph over blank columns. It takes no space and can't hold the cursor.
+        else if (x.svg !== undefined) graphics.push({ svg: x.svg, at: x.at ?? 0 });
         // { before: 'text', at, face }: display-only text before column `at` (default 0).
         else if (x.before !== undefined) virtual.push({ at: x.at ?? 0, text: x.before, face: x.face ?? '', before: true, priority: x.priority ?? 0 });
         else decos.push({ priority: 0, ...x });
@@ -180,7 +184,7 @@ function lineDecorations(buf, line, start, text) {
       console.error('decorator failed:', e);
     }
   }
-  return { decos, virtual, lineFaces, images };
+  return { decos, virtual, lineFaces, images, graphics };
 }
 
 function virtualSpan(v) {
@@ -191,10 +195,24 @@ function virtualSpan(v) {
   return s;
 }
 
-function renderLineText(text, decos, virtual) {
+function graphicSpan(g) {
+  const s = document.createElement('span');
+  s.className = 'line-graphic';
+  s.dataset.virtual = '1';
+  s.style.left = `${g.at}ch`;
+  s.innerHTML = g.svg;
+  return s;
+}
+
+function renderLineText(text, decos, virtual, graphics = []) {
   const lt = document.createElement('span');
   lt.className = 'lt';
+  if (graphics.length) {
+    lt.classList.add('has-graphics');
+    for (const g of graphics) lt.appendChild(graphicSpan(g));
+  }
   if (!decos.length && !virtual.length) {
+    if (graphics.length) { lt.append(text); return lt; }
     lt.textContent = text;
     return lt;
   }
@@ -233,8 +251,8 @@ function renderLineText(text, decos, virtual) {
 /** Everything a rendered line shows (text, decorations, gutter), without building it. */
 function lineData(buf, line, opts) {
   const text = buf.lineText(line);
-  const { decos, virtual, lineFaces, images } = lineDecorations(buf, line, buf.lineStart(line), text);
-  return { line, text, decos, virtual, lineFaces, images, ...lineChrome(line, opts) };
+  const { decos, virtual, lineFaces, images, graphics } = lineDecorations(buf, line, buf.lineStart(line), text);
+  return { line, text, decos, virtual, lineFaces, images, graphics, ...lineChrome(line, opts) };
 }
 
 /** The parts of a line that depend on where the cursor is (see patchLine). */
@@ -255,7 +273,7 @@ function lineChrome(line, { gutterChars, gutterPx, numbers, pointLine, hl }) {
  * part of it: patchLine updates those in place, so moving the cursor rebuilds nothing.
  */
 const lineSignature = (d) => JSON.stringify([
-  d.text, d.decos, d.virtual, d.lineFaces, d.images.map((im) => im.src),
+  d.text, d.decos, d.virtual, d.lineFaces, d.images.map((im) => im.src), d.graphics,
   d.images.length ? [d.line, d.gutterPx] : null, // the image block's indent and cache keys use them
 ]);
 
@@ -276,7 +294,7 @@ function buildLine(d, win, wrapped) {
   const g = document.createElement('span');
   g.className = 'gutter';
   el.appendChild(g);
-  el.appendChild(renderLineText(d.text, d.decos, d.virtual));
+  el.appendChild(renderLineText(d.text, d.decos, d.virtual, d.graphics));
   if (wrapped && d.images.length) {
     el.classList.add('has-images');
     el.appendChild(imageBlock(win, d.images, d.gutterPx, d.line));

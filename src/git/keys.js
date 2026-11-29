@@ -37,6 +37,7 @@ defineKey({ keymaps: 'git-status-mode-map', states: 'normal' }, {
   'l': { label: 'log' },
   'l l': 'git-log',
   'l a': 'git-log-all',
+  'l g': 'git-graph',
   'z': { label: 'stash' },
   'z z': 'git-stash',
   'z p': 'git-stash-pop',
@@ -47,6 +48,13 @@ defineKey({ keymaps: 'git-status-mode-map', states: 'normal' }, {
 defineKey({ keymaps: 'git-log-mode-map', states: 'normal' }, {
   'RET': 'git-log-visit',
   'g r': 'git-log',
+  '$': 'git-process-buffer',
+});
+
+defineKey({ keymaps: 'git-graph-mode-map', states: 'normal' }, {
+  'RET': 'git-graph-visit',
+  'a': 'git-graph-toggle-all',
+  'g r': 'git-graph-refresh',
   '$': 'git-process-buffer',
 });
 
@@ -73,6 +81,7 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
   'g c': 'git-commit',
   'g l': 'git-log',
   'g L': 'git-log-file',
+  'g G': 'git-graph',
   'g b': 'git-checkout',
   'g p': 'git-push',
   'g F': 'git-pull',
