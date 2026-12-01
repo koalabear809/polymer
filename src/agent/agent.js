@@ -803,6 +803,7 @@ export async function openAgent({ name = getVarOr('agent-default', 'claude-code'
   b.locals.set('default-directory', cwd);
   b.locals.set('display-line-numbers', false);
   b.locals.set('truncate-lines', false); // soft-wrap; reflows automatically on resize
+  b.locals.set('view-bottom-padding', 1); // a blank row between the input and the mode line
   b.readOnlyBefore = new Marker(b, 0);
   b.agent = { 
     name, label, cwd, def, items: [], meta: [], busy: false, status: 'starting…', 

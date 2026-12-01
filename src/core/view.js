@@ -14,6 +14,7 @@ import { isPlainLine, visualColumn, columnForVisual, cellWidthAt } from './width
 
 defvar('display-line-numbers', 'relative', { doc: 'Show line numbers: "relative" (default; the cursor line shows its absolute number), true for absolute, or false.' });
 defvar('scroll-margin', 3, { doc: 'Lines of context kept above and below the cursor when scrolling.' });
+defvar('view-bottom-padding', 0, { doc: 'Blank lines of space shown below the last line of the buffer (agent buffers use 1, so the input doesn\'t sit against the mode line).' });
 defvar('global-hl-line-mode', true, { doc: 'Highlight the cursor line in the selected window.' });
 defvar('tab-width', 4, { doc: 'Display width of a tab character, in columns.' });
 defvar('auto-hscroll-mode', true, { doc: 'When true, windows scroll sideways to keep the cursor visible. Terminals turn it off: they always fit the window.' });
@@ -706,14 +707,18 @@ export function renderView(win, selected, point) {
   const hscroll = !wrapped && getVarOr('auto-hscroll-mode', true, buf);
   const contentW = hscroll ? gutterPx + (maxColumns(buf, tabWidth) + 2) * cw : 0;
   setStyle(body, 'overflow-x', hscroll ? '' : 'hidden');
+  // Space below the last line: part of the scrollable height, and scrolled into view
+  // along with the last line.
+  const padPx = Math.max(0, Number(getVarOr('view-bottom-padding', 0, buf)) || 0) * lh;
+  setStyle(win.linesEl, 'padding-bottom', wrapped && padPx ? `${padPx}px` : '');
   // Spacer height (hidden when wrapping)
-  setStyle(win.spacerEl, 'height', `${lineCount * lh}px`);
+  setStyle(win.spacerEl, 'height', `${lineCount * lh + padPx}px`);
   setStyle(win.spacerEl, 'width', `${contentW}px`);
   // visual-fill-column-mode: cap the text's width (min-width would override max-width).
   const fill = fillColumnLimit(buf);
   setStyle(win.linesEl, 'min-width', hscroll ? `max(${contentW}px, 100%)` : fill ? '0' : '100%');
   setStyle(win.linesEl, 'max-width', fill ? `${gutterPx + fill * cw}px` : '');
-  g.maxTop = wrapped ? Infinity : Math.max(0, lineCount * lh - g.viewH);
+  g.maxTop = wrapped ? Infinity : Math.max(0, lineCount * lh + padPx - g.viewH);
   g.maxLeft = hscroll ? Infinity : 0; // wide characters can make lines wider than contentW
   if (g.scrollTop > g.maxTop) g.scrollTop = g.maxTop; // the text got shorter: the browser clamps too
   if (!hscroll && g.scrollLeft) setScroll(win, undefined, 0);
@@ -734,7 +739,7 @@ export function renderView(win, selected, point) {
   if (pointMoved && !wrapped) {
     // For non-wrapped lines, use line-based scrolling
     const top = (pos.line - margin) * lh;
-    const bottom = (pos.line + 1 + margin) * lh;
+    const bottom = (pos.line + 1) * lh + Math.max(margin * lh, pos.line === lineCount - 1 ? padPx : 0);
     if (top < g.scrollTop) setScroll(win, Math.max(0, top));
     else if (bottom > g.scrollTop + viewH) setScroll(win, bottom - viewH);
   } else if (userScrolled) {
@@ -820,7 +825,7 @@ export function renderView(win, selected, point) {
   }
 
   // Wrapped text: the browser has to lay it out before anything can be measured.
-  let contentH = lineCount * lh;
+  let contentH = lineCount * lh + padPx;
   if (wrapped) {
     contentH = win.linesEl.offsetHeight; // not scrollHeight: that includes the cursor where it was
     g.scrollTop = body.scrollTop;
@@ -856,15 +861,18 @@ export function renderView(win, selected, point) {
     // text reflowed (lines above were laid out) under a cursor that was settled in view.
     if (wrapped) {
       const marginPx = margin * lh;
-      const want = () => {
+      // On the last screen row, the bottom padding (view-bottom-padding) comes into view too.
+      const onLastRow = padPx && contentH - (cy + lh) <= padPx + 1;
+      const want = (pad) => {
         let t = g.scrollTop;
+        const bottom = cy + lh + Math.max(marginPx, pad && onLastRow ? padPx : 0);
         if (cy - marginPx < t) t = cy - marginPx;
-        else if (cy + lh + marginPx > t + viewH) t = cy + lh + marginPx - viewH;
+        else if (bottom > t + viewH) t = bottom - viewH;
         return Math.max(0, Math.min(t, g.maxTop));
       };
       const reflowed = !userScrolled && win.cursorWasVisible && contentH !== win.lastContentH;
-      if (pointMoved || reflowed) setScroll(win, want(), undefined);
-      cursorVisible = Math.abs(want() - g.scrollTop) < 1;
+      if (pointMoved || reflowed) setScroll(win, want(true), undefined);
+      cursorVisible = Math.abs(want(false) - g.scrollTop) < 1;
     }
 
     // Set cursor character - show space for special chars
