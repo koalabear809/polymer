@@ -23,7 +23,7 @@ import {
   expandFileName, abbreviateFileName, pathInfo, basename, asDirectory, makeDirectory, writeTextFile, listDirectory,
 } from '../core/files.js';
 import { AcpClient } from './acp.js';
-import { viewMetrics } from '../core/view.js';
+import { viewMetrics, fillColumnLimit } from '../core/view.js';
 import { highlightSnippet, snippetGeneration } from '../syntax/treesit.js';
 import { renderMarkdown } from './markdown.js';
 import { imageMimeType } from '../commands/image.js';
@@ -176,7 +176,9 @@ function windowColumns(b) {
   const win = windowList().find((w) => w.buffer === b && w.bodyEl?.clientWidth) ?? windowList().find((w) => w.buffer === b);
   const px = win?.bodyEl?.clientWidth;
   const { cw } = viewMetrics();
-  return px && cw ? Math.max(20, Math.floor(px / cw) - 2) : 100;
+  const cols = px && cw ? Math.max(20, Math.floor(px / cw) - 2) : 100;
+  const fill = fillColumnLimit(b);
+  return fill ? Math.min(cols, fill - 2) : cols;
 }
 
 /** Column to hard-wrap agent text at (null if disabled). */

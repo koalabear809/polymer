@@ -1,6 +1,6 @@
 // Built-in commands: M-x, eval, buffers, windows, scrolling.
 
-import { defcommand, defvar, setq, getVarOr, allFunctions, functionInfo, call } from '../core/registry.js';
+import { defcommand, defvar, setq, setLocal, getVarOr, allFunctions, functionInfo, call, runHooks } from '../core/registry.js';
 import { callInteractively } from '../core/command-loop.js';
 import { whereIs } from '../core/keymap.js';
 import { keysToString } from '../core/keys.js';
@@ -282,6 +282,15 @@ defcommand('toggle-truncate-lines', { doc: 'Toggle line wrapping in the current 
   const v = !getVarOr('truncate-lines', true, b);
   setq('truncate-lines', v, b);
   message('Line wrapping %s', v ? 'disabled (truncated)' : 'enabled');
+});
+
+defcommand('visual-fill-column-mode', { doc: 'Toggle wrapping the current buffer at visual-fill-column-width instead of the window edge (turns on line wrapping).' }, () => {
+  const b = currentBuffer();
+  const v = !getVarOr('visual-fill-column-mode', false, b);
+  setLocal('visual-fill-column-mode', v, b);
+  if (v && getVarOr('truncate-lines', true, b)) setLocal('truncate-lines', false, b);
+  runHooks('window-configuration-change-hook'); // agent buffers re-wrap their tables
+  message('Wrapping at %s', v ? `column ${getVarOr('visual-fill-column-width', 100, b)}` : 'the window edge');
 });
 
 defcommand('polymer-version', { doc: 'Show the Polymer version and platform.' }, async () => {

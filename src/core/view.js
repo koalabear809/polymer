@@ -19,6 +19,14 @@ defvar('tab-width', 4, { doc: 'Display width of a tab character, in columns.' })
 defvar('auto-hscroll-mode', true, { doc: 'When true, windows scroll sideways to keep the cursor visible. Terminals turn it off: they always fit the window.' });
 defvar('cursor-in-non-selected-windows', true, { doc: 'Show a hollow cursor in windows that are not selected.' });
 defvar('truncate-lines', true, { doc: 'When false, long lines wrap at the window edge. When true (default), lines extend horizontally and require scrolling.' });
+defvar('visual-fill-column-mode', false, { local: true, doc: 'When true, wrapped text wraps at visual-fill-column-width instead of the window edge (easier to read in wide windows). Buffer-local; toggle with M-x visual-fill-column-mode, or turn it on everywhere with setDefault(\'visual-fill-column-mode\', true).' });
+defvar('visual-fill-column-width', 100, { doc: 'Column that wrapped text wraps at when visual-fill-column-mode is on.' });
+
+/** Columns soft-wrapped text in `buf` is limited to (0: the window width). */
+export function fillColumnLimit(buf) {
+  if (getVarOr('truncate-lines', true, buf) || !getVarOr('visual-fill-column-mode', false, buf)) return 0;
+  return Math.max(10, Number(getVarOr('visual-fill-column-width', 100, buf)) || 100);
+}
 
 let metrics = null;
 let epoch = 0;                 // bumped to make all windows recompute their lines (unchanged ones are kept)
@@ -701,7 +709,10 @@ export function renderView(win, selected, point) {
   // Spacer height (hidden when wrapping)
   setStyle(win.spacerEl, 'height', `${lineCount * lh}px`);
   setStyle(win.spacerEl, 'width', `${contentW}px`);
-  setStyle(win.linesEl, 'min-width', hscroll ? `max(${contentW}px, 100%)` : '100%');
+  // visual-fill-column-mode: cap the text's width (min-width would override max-width).
+  const fill = fillColumnLimit(buf);
+  setStyle(win.linesEl, 'min-width', hscroll ? `max(${contentW}px, 100%)` : fill ? '0' : '100%');
+  setStyle(win.linesEl, 'max-width', fill ? `${gutterPx + fill * cw}px` : '');
   g.maxTop = wrapped ? Infinity : Math.max(0, lineCount * lh - g.viewH);
   g.maxLeft = hscroll ? Infinity : 0; // wide characters can make lines wider than contentW
   if (g.scrollTop > g.maxTop) g.scrollTop = g.maxTop; // the text got shorter: the browser clamps too

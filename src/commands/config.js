@@ -131,6 +131,7 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
   't d': 'toggle-debug-on-error',
   't t': 'load-theme',
   't w': 'toggle-truncate-lines',
+  't W': 'visual-fill-column-mode',
 
   'q': { label: 'quit/reload' },
   'q r': 'reload-polymer',
