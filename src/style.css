@@ -529,6 +529,11 @@ body.helm-active #echo { display: none; }
 .agent-quote { color: var(--fg-muted); font-style: italic; }
 .agent-quote-bar { color: var(--accent-2); font-style: normal; }
 .agent-rule, .agent-table-border { color: var(--fg-dim); }
+/* Table lines are as tall as the font's box-drawing characters, so the borders join up
+   instead of leaving a gap between rows. */
+.line.wrapped.agent-table { line-height: normal; min-height: 0; }
+/* Wide glyphs in tables (emoji, CJK) take exactly two cells, whatever font draws them. */
+.agent-wide { display: inline-block; width: 2ch; text-align: center; line-height: 1; overflow: visible; }
 .line.agent-thought { color: var(--fg-dim); font-style: italic; }
 .line.agent-output { color: var(--fg-muted); }
 .agent-command, .line.agent-command { color: var(--fg); }

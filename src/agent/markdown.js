@@ -8,6 +8,8 @@
 // It re-parses the whole message each time, so streaming needs no special care: markup
 // whose closing half hasn't arrived yet is simply shown as typed until it does.
 
+import { charWidth } from '../core/width.js';
+
 const FENCE = /^(\s*)(`{3,}|~{3,})\s*([\w+#.-]*)[^`]*$/;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
 const RULE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
@@ -163,36 +165,141 @@ function splitRow(line) {
   return cells;
 }
 
-/** Lines for a table, or null if it doesn't fit in `columns`. */
+const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter() : null;
+
+/**
+ * The characters of s as the eye sees them: [{ i, len, w }] (offset, UTF-16 length, cells).
+ * An emoji sequence (✅, ⚠️, 👍🏽, ...) is one glyph two cells wide.
+ */
+function glyphs(s) {
+  const parts = segmenter ? [...segmenter.segment(s)].map((g) => [g.index, g.segment]) : [];
+  if (!segmenter) for (let i = 0; i < s.length;) { const ch = String.fromCodePoint(s.codePointAt(i)); parts.push([i, ch]); i += ch.length; }
+  return parts.map(([i, g]) => {
+    let w = 0;
+    for (const ch of g) w = Math.max(w, charWidth(ch.codePointAt(0)));
+    if (/[️‍⃣]|[\u{1F3FB}-\u{1F3FF}]/u.test(g)) w = 2;
+    return { i, len: g.length, w };
+  });
+}
+
+/** Display width of s in cells. */
+const displayWidth = (s) => glyphs(s).reduce((n, g) => n + g.w, 0);
+
+/**
+ * Break `text` into lines at most `width` cells wide: [[from, to]] ranges. Breaks at spaces
+ * (dropped), after / \ and -, and anywhere inside a word too long for a line.
+ */
+function wrapRanges(text, width) {
+  const gs = glyphs(text);
+  const at = (g) => (g < gs.length ? gs[g].i : text.length);
+  const out = [];
+  let g = 0;
+  while (g < gs.length) {
+    while (g < gs.length && text[at(g)] === ' ') g++;
+    if (g >= gs.length) break;
+    const start = g;
+    let w = 0;
+    let brk = -1; // where to end the line if the next glyph doesn't fit
+    while (g < gs.length && (w + gs[g].w <= width || g === start)) {
+      w += gs[g].w;
+      g++;
+      if (g < gs.length && (text[at(g)] === ' ' || /[/\-]/.test(text[at(g - 1)]))) brk = g;
+    }
+    const end = g >= gs.length || text[at(g)] === ' ' || brk <= start ? g : brk;
+    out.push([at(start), at(end)]);
+    g = end;
+  }
+  return out.length ? out : [[0, 0]];
+}
+
+/**
+ * Column widths that fit in `room` cells, or null if 3 cells a column won't. Each column
+ * first gets room for its longest word, so short columns aren't broken mid-word (when even
+ * that doesn't fit, they start from nothing). What's left goes first to the columns that
+ * need least to be whole; the rest share evenly.
+ */
+function fitWidths(natural, words, room) {
+  const sum = (a) => a.reduce((s, w) => s + w, 0);
+  if (sum(natural) <= room) return natural;
+  if (room < natural.length * 3) return null;
+  let widths = natural.map((w, k) => Math.max(Math.min(3, w), Math.min(w, words[k])));
+  if (sum(widths) > room) widths = natural.map(() => 0);
+  let left = room - sum(widths);
+  const need = (k) => natural[k] - widths[k];
+  const rest = natural.map((_, k) => k).filter((k) => need(k) > 0).sort((a, b) => need(a) - need(b));
+  while (rest.length) {
+    const share = Math.floor(left / rest.length);
+    if (need(rest[0]) <= share) {
+      left -= need(rest[0]);
+      widths[rest[0]] = natural[rest[0]];
+      rest.shift();
+      continue;
+    }
+    const extra = left - share * rest.length;
+    rest.forEach((k, idx) => { widths[k] += share + (idx >= rest.length - extra ? 1 : 0); });
+    break;
+  }
+  return widths;
+}
+
+/**
+ * Lines for a table, or null if it can't fit in `columns`. Cells too long for their column
+ * wrap onto more lines; when any body row wraps, rows get a rule between them. Table lines
+ * have the agent-table line face (rows as tall as the border characters, so they join up)
+ * and wide glyphs the agent-wide face (exactly two cells, so emoji don't push borders out).
+ */
 function renderTable(rows, aligns, columns) {
   const n = Math.max(aligns.length, ...rows.map((r) => r.length));
-  const cells = rows.map((r) => Array.from({ length: n }, (_, k) => renderInline(r[k] ?? '')));
-  const widths = Array.from({ length: n }, (_, k) => Math.max(1, ...cells.map((r) => r[k].text.length)));
-  const total = widths.reduce((s, w) => s + w + 3, 1);
-  if (columns && total > columns) return null;
-  const border = (l, m, r) => ({
-    text: l + widths.map((w) => '─'.repeat(w + 2)).join(m) + r,
-    decos: [{ from: 0, to: total, face: 'agent-table-border' }],
-  });
-  const row = (r, header) => {
-    let text = '│';
-    const decos = [{ from: 0, to: 1, face: 'agent-table-border' }];
-    r.forEach((c, k) => {
-      const room = widths[k] - c.text.length;
-      const left = aligns[k] === 'right' ? room : aligns[k] === 'center' ? Math.floor(room / 2) : 0;
-      const at = text.length + 1 + left;
-      for (const d of c.decos) decos.push({ ...d, from: d.from + at, to: d.to + at });
-      if (header) decos.push({ from: at, to: at + c.text.length, face: 'agent-bold' });
-      text += ` ${' '.repeat(left)}${c.text}${' '.repeat(room - left)} │`;
-      decos.push({ from: text.length - 1, to: text.length, face: 'agent-table-border' });
-    });
-    return { text, decos };
+  const cells = rows.map((r) => Array.from({ length: n }, (_, k) => {
+    const c = renderInline(r[k] ?? '');
+    return { ...c, glyphs: glyphs(c.text) };
+  }));
+  const natural = Array.from({ length: n }, (_, k) => Math.max(1, ...cells.map((r) => displayWidth(r[k].text))));
+  const words = Array.from({ length: n }, (_, k) => Math.max(1, ...cells.flatMap((r) => r[k].text.split(/\s+|(?<=[/\-])/).map(displayWidth))));
+  const widths = columns ? fitWidths(natural, words, columns - (3 * n + 1)) : natural;
+  if (!widths) return null;
+  const line = (text, decos) => ({ text, decos, lineFace: 'agent-table' });
+  const border = (l, m, r) => {
+    const text = l + widths.map((w) => '─'.repeat(w + 2)).join(m) + r;
+    return line(text, [{ from: 0, to: text.length, face: 'agent-table-border' }]);
   };
+  // A row as display lines: each cell wrapped to its column, padded to the tallest cell.
+  const row = (r, header) => {
+    const wrapped = r.map((c, k) => wrapRanges(c.text, widths[k]));
+    const height = Math.max(...wrapped.map((w) => w.length));
+    const lines = [];
+    for (let li = 0; li < height; li++) {
+      let text = '│';
+      const decos = [{ from: 0, to: 1, face: 'agent-table-border' }];
+      r.forEach((c, k) => {
+        const [s, e] = wrapped[k][li] ?? [0, 0];
+        const part = c.text.slice(s, e);
+        const room = widths[k] - displayWidth(part);
+        const left = aligns[k] === 'right' ? room : aligns[k] === 'center' ? Math.floor(room / 2) : 0;
+        const at = text.length + 1 + left;
+        for (const d of c.decos) {
+          const from = Math.max(d.from, s);
+          const to = Math.min(d.to, e);
+          if (to > from) decos.push({ ...d, from: from - s + at, to: to - s + at });
+        }
+        for (const g of c.glyphs) {
+          if (g.w === 2 && g.i >= s && g.i < e) decos.push({ from: g.i - s + at, to: g.i - s + at + g.len, face: 'agent-wide' });
+        }
+        if (header && part) decos.push({ from: at, to: at + part.length, face: 'agent-bold' });
+        text += ` ${' '.repeat(left)}${part}${' '.repeat(room - left)} │`;
+        decos.push({ from: text.length - 1, to: text.length, face: 'agent-table-border' });
+      });
+      lines.push(line(text, decos));
+    }
+    return lines;
+  };
+  const body = cells.slice(1).map((r) => row(r, false));
+  const ruled = body.some((r) => r.length > 1);
   return [
     border('┌', '┬', '┐'),
-    row(cells[0], true),
+    ...row(cells[0], true),
     border('├', '┼', '┤'),
-    ...cells.slice(1).map((r) => row(r, false)),
+    ...body.flatMap((r, k) => (ruled && k ? [border('├', '┼', '┤'), ...r] : r)),
     border('└', '┴', '┘'),
   ];
 }

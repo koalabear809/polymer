@@ -152,8 +152,9 @@ a terminal and `/login` once). Any ACP agent can be added with `defineAgent`.
 - The agent reads files through your buffers (it sees unsaved edits) and writes through
   them too (each edit is one undo step, then saved). Its shell commands run as processes
   whose output shows under the tool call. Permission requests appear as a helm prompt.
-- Replies are shown as formatted Markdown (headings, lists, tables, highlighted code;
-  `agent-render-markdown` false shows the raw text). Images the agent sends, image tool
+- Replies are shown as formatted Markdown (headings, lists, highlighted code, and tables
+  drawn as boxes whose cells wrap to fit the window; `agent-render-markdown` false shows
+  the raw text). Images the agent sends, image tool
   results and `![](local/file.png)` references are shown inline (remote images aren't loaded).
 - The header line shows `agent-header-fields`, in order: any of `model`, `effort`, `mode`,
   `tokens`, `context` (context window used / size) and `cost` (the session's total, as the
