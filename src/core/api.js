@@ -26,6 +26,7 @@ import * as agent from '../agent/agent.js';
 import * as mcp from '../mcp/mcp.js';
 import * as vimEx from '../vim/ex.js';
 import * as vimRegisters from '../vim/registers.js';
+import * as completion from '../completion/completion.js';
 
 export const api = {
   // registry
@@ -104,6 +105,12 @@ export const api = {
   readString: helm.readString,
   yesOrNo: helm.yesOrNo,
   helmSession: helm.helmSession,
+
+  // in-buffer completion
+  defineCompletionBackend: completion.defineCompletionBackend,
+  completionBegin: completion.completionBegin,
+  completionActive: completion.completionActive,
+  completionCancel: completion.completionCancel,
 
   // loading and packages
   require: loader.require,

@@ -89,6 +89,32 @@ Markdown (`src/grammars/`; each loads the first time it's needed).
   })
   ```
 
+## Completion
+
+While you type in insert state, completions pop up under the cursor (like Emacs's
+company-mode). By default they're words from the buffer, nearest first, and from other
+buffers in the same mode.
+
+- `C-n`/`C-p` (or the arrows) move, `RET` inserts, `TAB` inserts the part all candidates
+  share (or cycles), `M-1`…`M-9` pick a visible one, `C-g` closes. `C-n` in insert state
+  completes on demand. Typed letters filter fuzzily (`completion-match-style`).
+- Options: `completion-idle-delay` (ms; `null` turns automatic popups off),
+  `completion-minimum-prefix-length`, `completion-tooltip-limit`, `completion-show-doc`,
+  `global-completion-mode`; `M-x completion-mode` toggles it per buffer.
+- Backends are tried in the order of `completion-backends` (set it buffer-locally in a
+  mode's hook). Define your own:
+  ```js
+  defineCompletionBackend('emoji', {
+    prefix: (buf, pos) => /:(w*)$/.exec(buf.getText(buf.lineStart(buf.lineAt(pos)), pos))?.[1] ?? null,
+    minPrefix: 0,
+    candidates: ({ prefix, signal }) => [{ label: 'smile', insertText: '😄', annotation: 'emoji' }],
+    // optional: match ('fuzzy' | 'prefix' | false), doc(cand), insert(cand, ctx), postInsert(cand, ctx)
+  })
+  addHook('markdown-mode-hook', (b) => setLocal('completion-backends', ['emoji', 'completion-dabbrev'], b))
+  ```
+  Candidates may be returned as a promise, and as `{ items, incomplete: true }` to be asked
+  again as the prefix grows.
+
 ## Markdown
 
 Markdown buffers are highlighted with tree-sitter: headings by level, emphasis, code spans,
@@ -166,7 +192,8 @@ a terminal and `/login` once). Any ACP agent can be added with `defineAgent`.
 
 - Type after `❯`; `RET` (insert state) or `C-j` adds a newline, and `C-c C-c` (or `RET` in normal state) sends.
   Mention files with `@path`. `C-c C-k` cancels, `C-c m` switches mode (e.g. plan),
-  `C-c n` new conversation, `C-c /` slash commands. `RET` on a tool line opens its file.
+  `C-c n` new conversation, `C-c /` slash commands (or type `/` at the start of the input
+  to complete them). `RET` on a tool line opens its file.
   The input is ordinary text for vim: `o`/`O` open lines, `dd`, `yy`, `cc`, `p`, `u` and
   motions work on it (the transcript above stays read-only).
 - The agent reads files through your buffers (it sees unsaved edits) and writes through
@@ -274,6 +301,7 @@ src/                  frontend (plain JS, no bundler)
   commands/           built-in commands, help, default key bindings
   vim/                vim layer (motions, operators, text objects, ex, search)
   syntax/             tree-sitter integration
+  completion/         in-buffer completion (popup and backends)
   terminal/           terminal buffers (frontend)
   themes/             theme API; builtin/ holds the bundled theme files
   persp/              perspectives

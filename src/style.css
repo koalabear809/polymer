@@ -368,6 +368,52 @@ body.helm-active #echo { display: none; }
 }
 #helm[data-state="normal"] .helm-input { caret-color: var(--accent); }
 
+/* ---- in-buffer completion popup ---- */
+
+.completion-popup, .completion-doc {
+  position: absolute;
+  z-index: 20;
+  background: var(--bg-alt);
+  border: 1px solid var(--bg-hl);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.3);
+  font-family: var(--font);
+  font-size: var(--font-size);
+  --row: calc(var(--font-size) * var(--line-height));
+  --row: round(calc(var(--font-size) * var(--line-height)), 1px);
+  line-height: var(--row);
+}
+.completion-popup[hidden], .completion-doc[hidden] { display: none; }
+.completion-popup {
+  min-width: 16ch;
+  max-width: min(80ch, 90vw);
+  padding: 2px 0;
+  padding-right: 6px; /* room for the scroll bar */
+  cursor: default;
+  user-select: none;
+}
+.completion-row { display: flex; white-space: pre; padding: 0 1ch 0 0; }
+.completion-row.selected { background: var(--bg-sel); }
+.completion-kind { flex: none; width: 3ch; text-align: center; color: var(--accent-2); }
+.completion-kind-function, .completion-kind-method, .completion-kind-constructor { color: var(--syn-function); }
+.completion-kind-variable, .completion-kind-field, .completion-kind-property { color: var(--syn-property); }
+.completion-kind-class, .completion-kind-interface, .completion-kind-struct, .completion-kind-enum { color: var(--syn-type); }
+.completion-kind-keyword { color: var(--syn-keyword); }
+.completion-kind-command { color: var(--accent); }
+.completion-label { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; padding-left: 1ch; }
+.completion-match { color: var(--match); font-weight: bold; }
+.completion-annotation { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--fg-dim); padding-left: 3ch; }
+.completion-row.selected .completion-annotation { color: var(--fg-muted); }
+.completion-scrollbar { position: absolute; top: 2px; bottom: 2px; right: 1px; width: 4px; }
+.completion-thumb { position: absolute; left: 0; right: 0; background: var(--bg-sel); border-radius: 2px; }
+.completion-doc {
+  max-width: min(60ch, 45vw);
+  max-height: 40vh;
+  overflow: auto;
+  padding: 2px 1ch;
+  white-space: pre-wrap;
+  color: var(--fg-muted);
+}
+
 /* ---- vim ---- */
 
 .region { background: var(--region); }

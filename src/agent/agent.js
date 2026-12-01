@@ -8,7 +8,7 @@
 //   defineAgent('gemini', { label: 'Gemini CLI', command: 'gemini', args: ['--experimental-acp'] })
 
 import {
-  defcommand, defvar, getVarOr, setq, addHook, runHooks, call,
+  defcommand, defvar, getVarOr, setq, setLocal, addHook, runHooks, call,
 } from '../core/registry.js';
 import { defineMajorMode, setMajorMode } from '../core/modes.js';
 import { defineKey } from '../core/keymap.js';
@@ -28,6 +28,7 @@ import { highlightSnippet, snippetGeneration } from '../syntax/treesit.js';
 import { renderMarkdown } from './markdown.js';
 import { imageMimeType } from '../commands/image.js';
 import { toBase64 } from '../core/clipboard.js';
+import { defineCompletionBackend } from '../completion/completion.js';
 
 defvar('agent-definitions', {
   'claude-code': { label: 'Claude Code', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'] },
@@ -119,6 +120,28 @@ export function defineAgent(name, def) {
 defineMajorMode('agent-mode', {
   doc: 'Chat with an ACP agent. Type after ❯ and press RET (normal state) or C-c C-c to send; RET in insert state adds newline; C-c C-k cancels; C-c m sets the mode; RET on a tool line opens its file.',
   lighter: 'Agent',
+  // Typing / at the start of the input completes the agent's slash commands.
+  setup: (b) => setLocal('completion-backends', ['agent-slash-commands'], b),
+});
+
+defineCompletionBackend('agent-slash-commands', {
+  minPrefix: 0,
+  prefix(b, pos) {
+    if (!b.agent || !b.readOnlyBefore?.buffer || pos < b.readOnlyBefore.pos) return null;
+    const m = /^\s*\/(\S*)$/.exec(b.getText(b.readOnlyBefore.pos, pos));
+    return m ? { start: pos - m[1].length } : null;
+  },
+  candidates: ({ buffer }) => (buffer.agent?.commands ?? []).map((c) => ({
+    label: c.name,
+    annotation: c.description ?? '',
+    kind: 'command',
+    doc: [c.description, c.input?.hint && `Argument: ${c.input.hint}`].filter(Boolean).join('\n\n'),
+  })),
+  // A space after the command, ready for its argument.
+  postInsert(cand, { buffer: b }) {
+    if (b.getText(b.point.pos, b.point.pos + 1) !== ' ') b.insert(' ');
+    else b.point.set(b.point.pos + 1);
+  },
 });
 
 // Functions that contribute MCP servers to new sessions (Phase 7's editor server uses this).

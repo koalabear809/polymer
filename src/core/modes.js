@@ -96,9 +96,15 @@ export function setMinorMode(buf, name, on) {
   b.touch();
 }
 
+// Functions (buf) => [keymap names] | null whose keymaps beat every other one while they
+// apply, like Emacs's emulation-mode-map-alists (the completion popup's keys use this).
+const emulationKeymaps = [];
+export function addEmulationKeymaps(fn) { if (!emulationKeymaps.includes(fn)) emulationKeymaps.push(fn); }
+
 /** Keymaps active in a buffer, highest priority first. */
 export function bufferKeymaps(b) {
   const maps = [];
+  for (const fn of emulationKeymaps) maps.push(...(fn(b) ?? []));
   if (b.keymap) maps.push(b.keymap);
   for (const m of [...b.minorModes].reverse()) maps.push(`${m}-map`);
   maps.push(`${b.mode}-map`); // parents are followed by the lookup

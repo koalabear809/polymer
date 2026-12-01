@@ -511,7 +511,15 @@ const repeatable = new Set();
 /** Mark commands that start a repeatable change (operators are added automatically). */
 export function markRepeatable(...names) { for (const n of names) repeatable.add(n); }
 
-const ignoredWhileRecording = (name) => name.startsWith('helm-') || name === 'vim-repeat';
+// Completion commands depend on the popup, which isn't there on replay: they record the
+// text they inserted instead (completion-after-insert-hook below).
+const ignoredWhileRecording = (name) => name.startsWith('helm-') || name.startsWith('completion-') || name === 'vim-repeat';
+
+addHook('completion-after-insert-hook', function vimRecordCompletion({ buffer, deleted, text }) {
+  if (!recording || buffer !== cur()) return;
+  for (let i = 0; i < deleted; i++) recording.keys.push('DEL');
+  if (text) recording.keys.push({ text });
+});
 
 addHook('pre-command-hook', function vimRecordChange(name, args, keys) {
   const b = cur();
