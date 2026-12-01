@@ -23,6 +23,7 @@ export const PROTOCOL_VERSION = 1;
  * Callbacks the UI provides:
  *   onUpdate(params)               session/update notifications
  *   requestPermission(params)      -> { outcome: { outcome: 'selected', optionId } | { outcome: 'cancelled' } }
+ *   elicit(params)                 elicitation/create (a form) -> { action: 'accept', content } | { action: 'decline' | 'cancel' }
  *   onExit(code)                   the agent process ended
  *   onStderr(text)                 agent diagnostics
  *   onTerminalOutput(terminalId)   a terminal's output changed (to redraw)
@@ -67,7 +68,9 @@ export class AcpClient {
     const info = await appInfo();
     const res = await conn.request('initialize', {
       protocolVersion: PROTOCOL_VERSION,
-      clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true },
+      // Form elicitations: questions for the user (Claude Code's AskUserQuestion), shown as
+      // a form above the agent's prompt. URL elicitations aren't supported.
+      clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true, elicitation: { form: {} } },
       clientInfo: { name: 'polymer', title: 'Polymer', version: info.version ?? 'dev' },
     });
     this.agentCapabilities = res?.agentCapabilities ?? {};
@@ -121,6 +124,8 @@ export class AcpClient {
     switch (method) {
       case 'session/request_permission':
         return this.ui.requestPermission ? this.ui.requestPermission(params) : { outcome: { outcome: 'cancelled' } };
+      case 'elicitation/create':
+        return this.ui.elicit ? this.ui.elicit(params) : { action: 'cancel' };
       case 'fs/read_text_file':
         return { content: await readForAgent(params) };
       case 'fs/write_text_file':

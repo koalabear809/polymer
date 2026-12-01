@@ -10,7 +10,10 @@
 import {
   defcommand, defvar, getVarOr, setq, setLocal, addHook, runHooks, call,
 } from '../core/registry.js';
-import { defineMajorMode, setMajorMode } from '../core/modes.js';
+import { defineMajorMode, setMajorMode, addEmulationKeymaps } from '../core/modes.js';
+import {
+  createForm, rowCount, isOtherRow, moveHighlight, toggleRow, stepProblem, formContent, formSummary,
+} from './form.js';
 import { defineKey } from '../core/keymap.js';
 import { getBufferCreate, getBuffer, generateNewBufferName, currentBuffer, bufferList } from '../core/buffer.js';
 import { Marker } from '../core/marker.js';
@@ -628,6 +631,8 @@ function render(b) {
   if (status) push('');
   // An empty line; the rule itself is CSS (.agent-separator), so it shrinks with the window.
   push('', { lineFace: 'agent-separator' });
+  // A question from the agent takes over the prompt area (see askForm).
+  if (a.form) renderForm(b, push);
   push('');
   // The input starts on a line of its own, so vim line commands (dd, yy, o, O, cc, 0, ...)
   // work on it as in any buffer. Its "❯ " is display-only (see the decorator in openAgent).
@@ -806,6 +811,244 @@ async function requestPermission(b, params) {
 }
 
 // ---------------------------------------------------------------------------
+// Questions for the user (form elicitations, e.g. Claude Code's AskUserQuestion)
+//
+// The form takes over the prompt area: its current question and options are drawn above
+// the "❯" (read-only), and the text after the prompt is that question's answer in your
+// own words ("Other", or a note to the option chosen, or a text field's value). Your
+// unsent message is put aside meanwhile and comes back afterwards.
+//   ↑/↓ (C-p/C-n) choose · TAB checks a box · M-1…M-9 pick by number · RET next question
+//   (submits after the last) · S-TAB back · C-c C-c submit · C-c C-k skip
+
+const inputText = (b) => b.getText(b.readOnlyBefore.pos, b.length);
+
+function setInput(b, text) {
+  b.replaceText(b.readOnlyBefore.pos, b.length, text, { undo: false });
+  b.point.set(b.length);
+}
+
+/** Answer an elicitation/create request: show the form, resolve with the response. */
+function askForm(b, params) {
+  const a = b.agent;
+  if (params?.mode !== 'form') return { action: 'cancel' }; // URL elicitations aren't supported
+  // One form at a time: a second waits for the first.
+  const ask = () => new Promise((resolve) => {
+    // The turn or the agent may have ended while this one waited.
+    if (a.dead || !a.busy || b.agent !== a || !b.live) { resolve({ action: 'cancel' }); return; }
+    const form = createForm(params);
+    if (!form.steps.length) { resolve({ action: 'accept', content: {} }); return; }
+    form.resolve = resolve;
+    form.draft = inputText(b); // the message being written, back afterwards
+    form.error = null;
+    a.form = form;
+    setInput(b, form.answers[0].text);
+    redraw(b);
+    if (currentBuffer() === b) {
+      b.state = 'insert';
+      b.point.set(b.length);
+    } else {
+      message('%s has a question for you in %s', a.label, b.name);
+    }
+    runHooks('agent-question-hook', b, params);
+  });
+  a.formChain = (a.formChain ?? Promise.resolve()).then(ask, ask);
+  return a.formChain;
+}
+
+/** Close the form with `response` ({ action, content }), putting the draft back. */
+function finishForm(b, response) {
+  const a = b.agent;
+  const form = a.form;
+  if (!form) return;
+  a.form = null;
+  if (response.action === 'accept') {
+    a.items.push({ type: 'info', text: `Answered:\n${formSummary(form).map((l) => `  ${l}`).join('\n')}` });
+  } else if (response.action === 'decline') {
+    a.items.push({ type: 'info', text: 'Skipped the question.' });
+  }
+  if (b.live) setInput(b, form.draft);
+  scheduleRedraw(b);
+  scheduleTranscriptSave(b);
+  form.resolve(response);
+}
+
+/** Store the prompt's text as the current step's answer. */
+const saveStepText = (b) => { b.agent.form.answers[b.agent.form.index].text = inputText(b); };
+
+function gotoStep(b, i) {
+  const form = b.agent.form;
+  saveStepText(b);
+  form.index = Math.max(0, Math.min(form.steps.length - 1, i));
+  form.error = null;
+  setInput(b, form.answers[form.index].text);
+  redraw(b);
+}
+
+function submitForm(b) {
+  const form = b.agent.form;
+  saveStepText(b);
+  for (let i = 0; i < form.steps.length; i++) {
+    const problem = stepProblem(form, i);
+    if (!problem) continue;
+    gotoStep(b, i);
+    form.error = problem;
+    redraw(b);
+    return;
+  }
+  finishForm(b, { action: 'accept', content: formContent(form) });
+}
+
+/** Lines for the form, above the prompt. */
+function renderForm(b, push) {
+  const form = b.agent.form;
+  const step = form.steps[form.index];
+  const ans = form.answers[form.index];
+  const n = form.steps.length;
+  const tag = { form: true };
+  const head = `? ${step.title || (n > 1 ? `Question ${form.index + 1}` : 'Question')}`;
+  const count = n > 1 ? `  ·  ${form.index + 1} of ${n}` : '';
+  push(`${head}${count}`, { ...tag, decos: [{ from: 0, to: 1, face: 'agent-form-mark' }, { from: 2, to: head.length, face: 'agent-form-title' }, { from: head.length, to: head.length + count.length, face: 'agent-dim' }] });
+  if (n > 1 && form.message && form.index === 0 && form.message !== step.prompt) push(`  ${form.message}`, { ...tag, lineFace: 'agent-dim' });
+  for (const l of String(step.prompt).split('\n')) push(`  ${l}`, { ...tag, decos: [{ from: 2, to: l.length + 2, face: 'agent-form-question' }] });
+  if (step.options) {
+    const rows = rowCount(step);
+    for (let r = 0; r < rows; r++) {
+      const current = r === ans.highlight;
+      const other = isOtherRow(step, r);
+      const opt = step.options[r];
+      let box;
+      if (step.kind === 'multi') box = other ? (ans.text.trim() ? '☑' : '☐') : (ans.picked.has(opt.value) ? '☑' : '☐');
+      else box = current ? '●' : '○';
+      const num = r < 9 ? `${r + 1}.` : '  ';
+      const label = other ? 'Other' : opt.label;
+      const hint = other ? `  ${step.kind === 'multi' ? 'add your own: type it in the prompt below' : 'type your answer in the prompt below'}` : (opt.description ? `  ${opt.description}` : '');
+      const lead = `  ${current ? '❯' : ' '} ${box} ${num} `;
+      const line = `${lead}${label}${hint}`;
+      push(line, {
+        ...tag,
+        formRow: r,
+        lineFace: current ? 'agent-form-current' : undefined,
+        decos: [
+          { from: 2, to: 3, face: 'agent-prompt' },
+          { from: 4, to: 5, face: 'agent-form-box' },
+          { from: 6, to: lead.length, face: 'agent-dim' },
+          { from: lead.length, to: lead.length + label.length, face: other ? 'agent-form-other' : 'agent-form-option' },
+          { from: lead.length + label.length, to: line.length, face: 'agent-dim' },
+        ],
+      });
+    }
+  } else {
+    const what = step.kind === 'number' ? 'a number' : 'your answer';
+    push(`  Type ${what} in the prompt below${step.required ? '' : ' (optional)'}`, { ...tag, lineFace: 'agent-dim' });
+  }
+  if (form.error) push(`  ${form.error}`, { ...tag, lineFace: 'agent-error' });
+  const last = form.index === n - 1;
+  const keys = [
+    step.options && '↑↓ choose',
+    step.kind === 'multi' && 'TAB check',
+    `RET ${last ? 'submit' : 'next'}`,
+    form.index > 0 && 'S-TAB back',
+    !last && 'C-c C-c submit',
+    'C-c C-k skip',
+  ].filter(Boolean).join('  ·  ');
+  push(`  ${keys}`, { ...tag, lineFace: 'agent-form-hint' });
+}
+
+/** Whether the form's keys apply: a form is open and point is in it or in the prompt. */
+function inForm(b) {
+  const a = b?.agent;
+  if (!a?.form) return false;
+  const first = a.meta.findIndex((m) => m?.form);
+  return first >= 0 && b.point.pos >= b.lineStart(first);
+}
+
+addEmulationKeymaps((b) => (inForm(b) ? ['agent-form-map'] : null));
+
+function requireForm() {
+  const b = requireAgent();
+  if (!b.agent.form) throw userError(`${b.agent.label} isn't asking anything`);
+  return b;
+}
+
+defcommand('agent-form-next-option', { doc: 'Highlight the next option of the agent\'s question (↓, C-n).' }, () => {
+  const b = requireForm();
+  moveHighlight(b.agent.form, 1);
+  redraw(b);
+});
+
+defcommand('agent-form-previous-option', { doc: 'Highlight the previous option of the agent\'s question (↑, C-p).' }, () => {
+  const b = requireForm();
+  moveHighlight(b.agent.form, -1);
+  redraw(b);
+});
+
+defcommand('agent-form-toggle', { doc: 'Check or uncheck the highlighted option of a multiple-choice question (TAB).' }, () => {
+  const b = requireForm();
+  toggleRow(b.agent.form);
+  b.agent.form.error = null;
+  redraw(b);
+});
+
+defcommand('agent-form-confirm', { doc: 'Answer the current question and go to the next, or submit after the last (RET).' }, () => {
+  const b = requireForm();
+  const form = b.agent.form;
+  saveStepText(b);
+  const problem = stepProblem(form, form.index);
+  if (problem) { form.error = problem; redraw(b); return; }
+  if (form.index === form.steps.length - 1) submitForm(b);
+  else gotoStep(b, form.index + 1);
+});
+
+defcommand('agent-form-back', { doc: 'Go back to the previous question (S-TAB).' }, () => {
+  const b = requireForm();
+  if (b.agent.form.index > 0) gotoStep(b, b.agent.form.index - 1);
+});
+
+defcommand('agent-form-submit', { doc: 'Send the answers now (C-c C-c); unanswered optional questions are left blank.' }, () => submitForm(requireForm()));
+
+defcommand('agent-form-skip', { doc: 'Skip the agent\'s questions without answering (C-c C-k); the agent carries on.' }, () => {
+  finishForm(requireForm(), { action: 'decline' });
+});
+
+for (let i = 1; i <= 9; i++) {
+  defcommand(`agent-form-pick-${i}`, { doc: `Pick option ${i} of the agent's question (M-${i}): one choice moves on, a checkbox toggles.` }, () => {
+    const b = requireForm();
+    const form = b.agent.form;
+    if (!toggleRow(form, i - 1)) return;
+    form.error = null;
+    const kind = form.steps[form.index].kind;
+    if (kind === 'single' || kind === 'boolean') return call('agent-form-confirm');
+    redraw(b);
+  });
+}
+
+// Clicking an option highlights it (and checks a box); typing then goes to the prompt.
+addHook('mouse-set-point-hook', function agentFormClick(win, off) {
+  const b = win.buffer;
+  const form = b?.agent?.form;
+  const row = form && b.agent.meta[b.lineAt(off)]?.formRow;
+  if (row === undefined) return;
+  saveStepText(b);
+  toggleRow(form, row);
+  form.error = null;
+  redraw(b);
+  b.point.set(b.length);
+});
+
+defineKey({ keymaps: 'agent-form-map', states: ['insert', 'normal'] }, {
+  '<down>': 'agent-form-next-option',
+  '<up>': 'agent-form-previous-option',
+  'C-n': 'agent-form-next-option',
+  'C-p': 'agent-form-previous-option',
+  'TAB': 'agent-form-toggle',
+  'S-TAB': 'agent-form-back',
+  'RET': 'agent-form-confirm',
+  'C-c C-c': 'agent-form-submit',
+  'C-c C-k': 'agent-form-skip',
+  ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`M-${i + 1}`, `agent-form-pick-${i + 1}`])),
+});
+
+// ---------------------------------------------------------------------------
 // Sessions
 
 /** Find (or start) the agent buffer for an agent and directory. */
@@ -894,6 +1137,7 @@ async function startSession(b) {
   const client = new AcpClient({ ...a.def, cwd: a.cwd, envRemove: [...getVarOr('agent-env-remove', [], null), ...(a.def.envRemove ?? [])] }, {
     onUpdate: (p) => { if (current()) onUpdate(b, p); },
     requestPermission: (p) => (current() ? requestPermission(b, p) : { outcome: { outcome: 'cancelled' } }),
+    elicit: (p) => (current() ? askForm(b, p) : { action: 'cancel' }),
     onStderr: (text) => {
       stderr.undoEnabled = false;
       stderr.append(text);
@@ -901,6 +1145,7 @@ async function startSession(b) {
     },
     onExit: (code) => {
       if (!current()) return;
+      finishForm(b, { action: 'cancel' }); // nobody left to answer
       a.dead = true;
       a.busy = false;
       a.status = 'disconnected';
@@ -1102,6 +1347,8 @@ export async function agentSend(b, text, options = {}) {
   } catch (e) {
     a.items.push({ type: 'error', text: `Error: ${e.message ?? e}` });
   } finally {
+    // A question still open when its turn ends (cancelled, say) can't be answered any more.
+    finishForm(b, { action: 'cancel' });
     a.turn = null;
     a.busy = false;
     scheduleRedraw(b);

@@ -639,6 +639,15 @@ body.helm-active #echo { display: none; }
 .agent-command, .line.agent-command { color: var(--fg); }
 .line.agent-info { color: var(--fg-dim); }
 .line.agent-error { color: var(--error); }
+/* A question from the agent, above the prompt (agent.js renderForm). */
+.agent-form-mark { color: var(--match); font-weight: bold; }
+.agent-form-title { color: var(--accent); font-weight: bold; }
+.agent-form-question { color: var(--fg); font-weight: bold; }
+.agent-form-box { color: var(--accent); }
+.agent-form-option { color: var(--fg); }
+.agent-form-other { color: var(--fg-muted); font-style: italic; }
+.line.agent-form-current { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.line.agent-form-hint { color: var(--fg-dim); }
 
 /* ---- dired ---- */
 

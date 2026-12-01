@@ -272,6 +272,13 @@ a terminal and `/login` once). Any ACP agent can be added with `defineAgent`.
 - The agent reads files through your buffers (it sees unsaved edits) and writes through
   them too (each edit is one undo step, then saved). Its shell commands run as processes
   whose output shows under the tool call. Permission requests appear as a helm prompt.
+- When the agent asks you something (Claude Code's AskUserQuestion, or an MCP server's
+  form), the question and its options appear above the `❯`, one question at a time, and
+  the prompt becomes the answer in your own words ("Other", or a note to the option you
+  pick). `↑`/`↓` (`C-p`/`C-n`) choose, `TAB` checks a box, `M-1`…`M-9` pick by number,
+  `RET` goes to the next question and submits after the last, `S-TAB` goes back,
+  `C-c C-c` submits now and `C-c C-k` skips. Clicking an option picks it. A message you
+  had started comes back afterwards, and the answers are kept in the transcript.
 - Replies are shown as formatted Markdown (headings, lists, highlighted code, and tables
   drawn as boxes whose cells wrap to fit the window; `agent-render-markdown` false shows
   the raw text). Images the agent sends, image tool
