@@ -82,7 +82,7 @@ fn handle_message(shared: &Shared, msg: &Value) -> Option<Value> {
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "polymer", "title": "Polymer editor", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Tools for the user's Polymer editor: see their open buffers (including unsaved edits), cursor and selection, open files for them to look at, and run editor commands they allow.",
+            "instructions": "Tools for the user's Polymer editor: see their open buffers (including unsaved edits), cursor and selection, open files for them to look at, and run editor commands they allow. For questions about configuring Polymer (e.g. letting eval_js run without asking), search its options with list_options / describe_option; options are set with setq('name', value) in ~/.polymer/init.js.",
         })),
         "ping" => Ok(json!({})),
         "tools/list" | "tools/call" => forward(shared, method, params).and_then(|answer| {

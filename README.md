@@ -65,6 +65,10 @@ Polymer reads `~/.polymer/` (or `$POLYMER_CONFIG_DIR`):
   `SPC h r p` reloads one after editing. `SPC e b` in a file buffer evaluates it as a module.
 - Start with `POLYMER_NO_INIT=1` (or `-q`) to skip `init.js`.
 
+Options are variables: set them in `init.js` with `setq('name', value)`. `SPC h v`
+(`describe-variable`) lists every option with its documentation and current value; agents
+find the same through the MCP tools `list_options` and `describe_option`.
+
 ## Syntax (tree-sitter)
 
 Buffers in a language with a bundled grammar get `treesit-mode` (shown as `TS` in the mode
@@ -174,7 +178,17 @@ started with `SPC a a` are connected to it automatically. Tools:
 | `open_file` | show a file (at a line) in another window |
 | `show_message` | a message in the echo area |
 | `list_commands`, `run_command` | run commands in `mcp-commands` or defined with `{ mcp: true }` |
+| `list_options`, `describe_option` | search configuration options: name, value, documentation, how to set |
 | `eval_js` | evaluate JavaScript in the editor; asks you each time (`mcp-allow-eval`) |
+
+MCP options (set in `init.js`):
+
+```js
+setq('mcp-allow-eval', true)          // eval_js runs without asking ("ask" is the default; false disables it)
+setq('mcp-allow-all-commands', true)  // run_command may run any command, not only mcp-commands
+setq('mcp-commands', [...getVar('mcp-commands'), 'git-log'])
+setq('mcp-server-enabled', false)     // no MCP server at all
+```
 
 Add tools with `defineMcpTool(name, { description, inputSchema, handler })`.
 `SPC h M` shows the URL and token for connecting other MCP clients.

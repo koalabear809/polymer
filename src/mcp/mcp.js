@@ -12,7 +12,7 @@
 //   })
 // Commands defined with { mcp: true } or listed in mcp-commands are callable through run_command.
 
-import { defcommand, defvar, getVarOr, allFunctions, functionInfo } from '../core/registry.js';
+import { defcommand, defvar, getVarOr, allFunctions, functionInfo, allVariables, variableInfo } from '../core/registry.js';
 import { callInteractively } from '../core/command-loop.js';
 import { bufferList, getBuffer, currentBuffer, findBufferVisiting } from '../core/buffer.js';
 import { yesOrNo } from '../core/helm/helm.js';
@@ -186,12 +186,56 @@ defineMcpTool('run_command', {
   },
 });
 
+// Options (variables): agents asked "how do I configure X?" look here instead of guessing.
+
+const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const optionValue = (v) => clip(prin1(v.value, 2), 300);
+const initFile = () => abbreviateFileName(getVarOr('user-init-file', null, null) ?? '~/.polymer/init.js');
+const howToSet = (name, value = 'value') =>
+  `Set it in the user's init file (${initFile()}), which runs at startup: setq('${name}', ${value}). `
+  + 'The user can also look it up with SPC h v (describe-variable).';
+
+defineMcpTool('list_options', {
+  description: 'Search the editor\'s configuration options (variables set with setq in ~/.polymer/init.js): name, current value, documentation. '
+    + 'Use this to answer "how do I configure/enable/disable X" questions. Every word of the query must appear in the name or documentation.',
+  inputSchema: schema({ query: str('Words to look for, e.g. "eval", "agent transcript", "theme" (default: list all)') }),
+  handler: ({ query = '' }) => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const options = allVariables()
+      .filter((v) => v.doc) // undocumented ones are internal state, not options
+      .filter((v) => words.every((w) => `${v.name} ${v.doc}`.toLowerCase().includes(w)))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((v) => ({ name: v.name, value: optionValue(v), doc: v.doc }));
+    return {
+      howToSet: `setq('<name>', <value>) in ${initFile()} (runs at startup); describe_option shows one in full.`,
+      options,
+    };
+  },
+});
+
+defineMcpTool('describe_option', {
+  description: 'Full documentation and current value of one configuration option (see list_options), and how to set it.',
+  inputSchema: schema({ name: str('Option name, e.g. mcp-allow-eval') }, ['name']),
+  handler: ({ name }) => {
+    const v = variableInfo(name);
+    if (!v) throw new Error(`No option named ${name} (search with list_options)`);
+    return {
+      name,
+      value: optionValue(v),
+      doc: v.doc || 'Not documented.',
+      bufferLocal: v.local || undefined,
+      howToSet: howToSet(name),
+    };
+  },
+});
+
 defineMcpTool('eval_js', {
-  description: 'Evaluate JavaScript in the editor (its whole API is in scope: currentBuffer(), defcommand, setq, ...). The user is asked to confirm unless they allowed it.',
+  description: 'Evaluate JavaScript in the editor (its whole API is in scope: currentBuffer(), defcommand, setq, ...). The user is asked to confirm unless they allowed it '
+    + 'with setq(\'mcp-allow-eval\', true) in ~/.polymer/init.js (false disables this tool).',
   inputSchema: schema({ code: str('JavaScript to evaluate') }, ['code']),
   handler: async ({ code }) => {
     const allow = getVarOr('mcp-allow-eval', 'ask');
-    if (allow === false) throw new Error('eval_js is disabled (mcp-allow-eval)');
+    if (allow === false) throw new Error('eval_js is disabled: the user set mcp-allow-eval to false (in their init file, ~/.polymer/init.js)');
     if (allow === 'ask') {
       const preview = code.length > 80 ? `${code.slice(0, 77)}…` : code;
       if (!(await yesOrNo(`Agent wants to run JavaScript: ${preview.replace(/\s+/g, ' ')} — allow?`))) throw new Error('The user declined');
