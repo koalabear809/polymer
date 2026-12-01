@@ -231,4 +231,6 @@ if (!isMac) {
   defineKey({ keymaps: 'global', states: ['insert', 'replace'] }, { 'C-v': 'clipboard-paste' });
   defineKey({ keymaps: 'global', states: ['normal', 'visual', 'insert', 'replace'] }, { 'C-S-v': 'clipboard-paste' });
   defineKey({ keymaps: 'global', states: 'visual' }, { 'C-S-c': 'vim-yank' });
+  // macOS has Ctrl-Cmd-F from the native window menu.
+  defineKey({ keymaps: 'global' }, { '<f11>': 'toggle-frame-fullscreen' });
 }

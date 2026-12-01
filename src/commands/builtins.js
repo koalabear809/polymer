@@ -21,7 +21,7 @@ import {
 import { prefix } from '../vim/core.js';
 import { perspBufferList, currentPersp } from '../persp/persp.js';
 import { PolymerError } from '../core/errors.js';
-import { appInfo } from '../core/host.js';
+import { appInfo, invoke, isTauri } from '../core/host.js';
 import { evalModule, describeLoadError } from '../core/loader.js';
 
 // ---------------------------------------------------------------------------
@@ -66,6 +66,11 @@ defcommand('execute-extended-command', { doc: 'Read a command name with helm and
 });
 
 defcommand('keyboard-quit', { doc: 'Cancel the current operation.' }, () => message('Quit'));
+
+defcommand('toggle-frame-fullscreen', { doc: 'Toggle fullscreen for the Polymer window (F11; Ctrl-Cmd-F on macOS).' }, async () => {
+  if (!isTauri) throw new PolymerError('user-error', 'Fullscreen needs the app');
+  await invoke('toggle_fullscreen');
+});
 
 // ---------------------------------------------------------------------------
 // Evaluation

@@ -46,6 +46,14 @@ fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// Toggle the calling window's fullscreen state. Returns the new state.
+#[tauri::command]
+fn toggle_fullscreen(window: tauri::WebviewWindow) -> Result<bool, String> {
+    let next = !window.is_fullscreen().map_err(|e| e.to_string())?;
+    window.set_fullscreen(next).map_err(|e| e.to_string())?;
+    Ok(next)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     process::adopt_login_shell_path();
@@ -58,6 +66,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             quit_app,
+            toggle_fullscreen,
             clipboard::clipboard_read_text,
             clipboard::clipboard_write_text,
             clipboard::clipboard_read_image,
