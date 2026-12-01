@@ -680,6 +680,13 @@ body.helm-active #echo { display: none; }
 .sidebar-item { color: var(--fg); }
 .sidebar-dim { color: var(--fg-dim); }
 
+/* ---- notes (src/notes/dashboard.js) ---- */
+
+.notes-todo { color: var(--accent); font-weight: bold; }
+.notes-done { color: var(--fg-dim); text-decoration: line-through; }
+.notes-overdue { color: var(--error); font-weight: bold; }
+.notes-tag { color: var(--yellow); }
+
 /* ---- file tree ---- */
 
 .filetree-header {

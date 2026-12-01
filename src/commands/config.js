@@ -127,6 +127,17 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
   'h r r': 'reload-init-file',
   'h r p': 'reload-package',
 
+  'n': { label: 'notes' },
+  'n n': 'notes-capture',
+  'n t': 'notes-capture-todo',
+  'n c': 'notes-capture-buffer',
+  'n N': 'notes-new',
+  'n f': 'notes-find',
+  'n j': 'notes-daily',
+  'n i': 'notes-inbox',
+  'n d': 'notes-toggle-sidebar',
+  'n D': 'notes-dashboard',
+
   't': { label: 'toggles' },
   't d': 'toggle-debug-on-error',
   't t': 'load-theme',

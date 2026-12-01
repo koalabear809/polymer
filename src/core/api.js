@@ -31,6 +31,7 @@ import * as vimRegisters from '../vim/registers.js';
 import * as completion from '../completion/completion.js';
 import * as lsp from '../lsp/lsp.js';
 import * as lspServers from '../lsp/servers.js';
+import * as notes from '../notes/index.js';
 
 export const api = {
   // registry
@@ -209,6 +210,11 @@ export const api = {
   lspAttach: lsp.lspAttach,
   lspDetach: lsp.lspDetach,
   lspApplyWorkspaceEdit: lsp.applyWorkspaceEdit,
+
+  // notes
+  notesDirectory: notes.notesDirectory,
+  scanNotes: notes.scanNotes,
+  appendToNote: notes.appendToNote,
 
   // MCP
   defineMcpTool: mcp.defineMcpTool,

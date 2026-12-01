@@ -372,6 +372,32 @@ Drag the divider between windows to resize them (double-click evens them out), o
 `C-w +` `C-w -` `C-w >` `C-w <` with counts, `C-w _` / `C-w |` to maximize, `C-w =` to
 balance (also under `SPC w`).
 
+## Notes
+
+Notes and TODOs are plain Markdown files in `~/.polymer/notes/` (set `notes-directory`,
+`~` works), so any other editor can read or change them. Polymer adds capture, an index
+and a dashboard; there is no database.
+
+- A **TODO** is any task line (`- [ ] text` / `- [x] text`) in any note. Add `due:2026-12-05`
+  to sort and highlight it. The **title** is the first `# heading`; **tags** are `#words`
+  or a front-matter line `tags: [a, b]`.
+- `SPC n n` captures a line into `inbox.md` under today's `## YYYY-MM-DD` heading,
+  `SPC n t` a TODO, `SPC n c` a multi-line note in a buffer (`C-c C-c` or `ZZ` saves it as a
+  new note titled by its first line, `C-c C-k` or `ZQ` cancels). If the inbox is open in a
+  buffer, the capture goes into that buffer, so unsaved edits are kept.
+- `SPC n N` new note, `SPC n f` find one by title, `SPC n j` today's daily note
+  (`daily/YYYY-MM-DD.md`), `SPC n i` the inbox.
+- `SPC n d` shows the dashboard in a sidebar (right side; `notes-sidebar-side`);
+  `SPC n D` opens it as the buffer `*Notes Dashboard*`. It lists the inbox, open TODOs
+  by file (overdue first), recent notes and tags. `RET` opens, `x` checks or unchecks the
+  task at point, `a` / `t` capture, `n` new note, `/` find, `g r` refreshes, `q` quits.
+  It refreshes after changes made in Polymer, but not for edits made by other programs
+  (press `g r`).
+- Options: `notes-directory`, `notes-inbox-file`, `notes-daily-directory`,
+  `notes-sidebar-side`, `notes-sidebar-width`, `notes-dashboard-recent-count`,
+  `notes-capture-include-location` (add a link to where you were). From `init.js`:
+  `notesDirectory()`, `await scanNotes()`, `await appendToNote(path, text)`.
+
 ## Sidebars
 
 A sidebar is a window along the left or right edge of the frame, as tall as the frame,

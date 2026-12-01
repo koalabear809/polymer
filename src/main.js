@@ -21,6 +21,7 @@ import './commands/editing.js';
 import './commands/files.js';
 import './commands/dired.js';
 import './commands/filetree.js';
+import './notes/index.js';
 import './commands/image.js';
 import './commands/language-modes.js';
 import './commands/drop.js';

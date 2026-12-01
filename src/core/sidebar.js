@@ -263,6 +263,39 @@ export function sidebarBuffer(id) {
 const normalizeItem = (item) => (typeof item === 'string' ? { text: item } : { ...item, text: String(item?.text ?? '') });
 
 /**
+ * Put `items` into `buffer` as its text, one line each, with their faces. The buffer keeps
+ * them for sidebarItemAt (a sidebar's buffer in its sidebar state, any other buffer in
+ * buffer.listing). refreshSidebar uses this, and so can a buffer that shows the same kind
+ * of list outside a sidebar (a dashboard). Returns the normalized items.
+ */
+export function renderItemsInto(buffer, items) {
+  items = items.map(normalizeItem);
+  const lines = [];
+  const decos = [];
+  for (const item of items) {
+    // One line per item.
+    const text = item.text.replace(/\r?\n.*$/s, '');
+    lines.push(text);
+    const d = [];
+    if (item.face && text.length) d.push({ from: 0, to: text.length, face: item.face });
+    for (const f of item.faces ?? []) if (f.to > f.from) d.push({ from: f.from, to: Math.min(f.to, text.length), face: f.face });
+    decos.push(d);
+  }
+  let state = buffer.sidebar;
+  if (!state) {
+    if (!buffer.listing) {
+      buffer.listing = { items: [], decos: [] };
+      buffer.decorators.push((buf, line) => buf.listing?.decos[line] ?? null);
+    }
+    state = buffer.listing;
+  }
+  state.items = items;
+  state.decos = decos;
+  buffer.setText(lines.join('\n'));
+  return items;
+}
+
+/**
  * Render a defined sidebar's items again. The cursor stays on the item with the same key
  * (else the same line); `focus` puts it on the item with that key instead (null: the first
  * item with an action).
@@ -276,27 +309,14 @@ export async function refreshSidebar(id, { focus } = {}) {
   const line = b.lineAt();
   const keep = focus !== undefined ? focus : state.items[line]?.key;
   state.readColumns = undefined;
-  const items = ((await s.def.render(s, b)) ?? []).map(normalizeItem);
+  const rendered = (await s.def.render(s, b)) ?? [];
   const renderedFor = state.readColumns; // the width render fitted its text to, if it asked
   if (gen !== state.generation || !b.live) return; // a newer refresh got there first
-  const lines = [];
-  const decos = [];
-  for (const item of items) {
-    // One line per item.
-    const text = item.text.replace(/\r?\n.*$/s, '');
-    lines.push(text);
-    const d = [];
-    if (item.face && text.length) d.push({ from: 0, to: text.length, face: item.face });
-    for (const f of item.faces ?? []) if (f.to > f.from) d.push({ from: f.from, to: Math.min(f.to, text.length), face: f.face });
-    decos.push(d);
-  }
-  state.items = items;
-  state.decos = decos;
   state.rendered = true;
   // What it was rendered for: if the width changed while render ran, the refit hook sees
   // the difference and renders again.
   state.columns = renderedFor !== undefined ? renderedFor : columnsOf(windowOf(id));
-  b.setText(lines.join('\n'));
+  const items = renderItemsInto(b, rendered);
   // Where the cursor goes.
   let target = keep != null ? items.findIndex((it) => it.key === keep) : -1;
   if (target < 0) {
@@ -313,7 +333,7 @@ export async function refreshSidebar(id, { focus } = {}) {
 
 /** The item on `line` of a defined sidebar's buffer (default: at point), or null. */
 export function sidebarItemAt(b = currentBuffer(), line = b?.lineAt()) {
-  return b?.sidebar?.items[line] ?? null;
+  return (b?.sidebar ?? b?.listing)?.items[line] ?? null;
 }
 
 export const sidebarItemAtPoint = (b = currentBuffer()) => sidebarItemAt(b);
