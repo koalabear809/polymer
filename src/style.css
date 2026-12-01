@@ -515,6 +515,11 @@ body.helm-active #echo { display: none; }
    twice there shows as a stripe every other line. */
 .line.agent-codeline { background: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
 .line.agent-separator { color: var(--fg-dim); opacity: 0.6; }
+/* The rule above an agent's input is drawn here rather than as ─ characters, so it always
+   fits the window (up to 200 columns) and never wraps. */
+.line.agent-separator .lt {
+  background: linear-gradient(currentColor, currentColor) no-repeat left center / min(100% - 8px, 200ch) 1px; /* 8px: the left fringe, mirrored */
+}
 /* Blank lines between parts of an agent conversation (agent-blank-line-height). */
 .line.wrapped.agent-gap { min-height: calc(var(--row) * var(--agent-gap, 1)); }
 .agent-fold { color: var(--accent); font-style: normal; }

@@ -553,7 +553,8 @@ function render(b) {
   }
   // A rule (with padding) between the conversation and the input area.
   if (status) push('');
-  push('─'.repeat(Math.max(10, Math.min(wrapAt ?? 80, 200))), { lineFace: 'agent-separator' });
+  // An empty line; the rule itself is CSS (.agent-separator), so it shrinks with the window.
+  push('', { lineFace: 'agent-separator' });
   push('');
   // The input starts on a line of its own, so vim line commands (dd, yy, o, O, cc, 0, ...)
   // work on it as in any buffer. Its "❯ " is display-only (see the decorator in openAgent).

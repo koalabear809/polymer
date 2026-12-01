@@ -348,6 +348,29 @@ function renderTruncatedLines(win, buf, opts, first, last) {
 }
 
 /**
+ * A line element inserted this frame with content-visibility: auto measures as a single
+ * row (its intrinsic size) until the browser's next rendering update decides whether it's
+ * on screen, so a line that wraps would report the wrong height and the cursor and scroll
+ * would be computed from it (the view jumps while typing a wrapped line). Lay these out
+ * for real now, and hand them back to content-visibility once the browser has seen them.
+ */
+const laidOutNow = new Set();
+function layOutNow(els) {
+  if (!els.length) return;
+  const first = !laidOutNow.size;
+  for (const el of els) {
+    el.style.contentVisibility = 'visible';
+    laidOutNow.add(el);
+  }
+  if (first) {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      for (const el of laidOutNow) el.style.contentVisibility = '';
+      laidOutNow.clear();
+    }));
+  }
+}
+
+/**
  * Soft-wrapped buffers have every line in the DOM (the browser lays them out, so their
  * heights are unknown). Rebuilding them all on each keystroke costs ~100ms in a long agent
  * conversation, so only the changed run of lines is replaced: lines that match the last
@@ -387,7 +410,9 @@ function renderWrappedLines(win, buf, opts) {
     els = [...prev.els.slice(0, head), ...fresh, ...prev.els.slice(prev.els.length - tail)];
     for (let i = 0; i < head; i++) patchLine(els[i], data[i]);
     for (let i = n - tail; i < n; i++) patchLine(els[i], data[i]);
+    layOutNow(fresh);
   }
+  if (els[opts.pointLine]) layOutNow([els[opts.pointLine]]);
   win.wrappedRender = { buf, sigs, els };
   win.lineEls = new Map(els.map((el, i) => [i, el]));
 }
