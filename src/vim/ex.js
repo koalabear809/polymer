@@ -174,17 +174,20 @@ function fileBuffers({ modified = false } = {}) {
 }
 
 defvar('confirm-kill-polymer', true, {
-  doc: 'When true, quitting from the keyboard (:q on the last window, :qa, ...) asks "Are you sure?" first. The window\'s close button doesn\'t ask.',
+  doc: 'When true, quitting from the keyboard (:q on the last window, :qa, ...) asks "Are you sure?" first (not with !, as in :q!). The window\'s close button doesn\'t ask.',
 });
 
-/** Quit the app. `confirmed`: the user already agreed to quit, so don't ask again. */
-async function quitApp(force, { confirmed = false } = {}) {
+/**
+ * Quit the app. Asks "Are you sure?" (confirm-kill-polymer) unless `ask` is false; by
+ * default it asks only when not forced, so :q! and :wqa quit without asking, as in Vim.
+ */
+async function quitApp(force, { ask = !force } = {}) {
   if (!force) {
     const dirty = fileBuffers({ modified: true });
     if (dirty.length) throw userError(`No write since last change for ${dirty.map((d) => d.name).join(', ')} (add ! to override)`);
   }
   if (!isTauri) throw userError('Not running in the app');
-  if (!confirmed && getVarOr('confirm-kill-polymer', true, null) && !(await yesOrNo('Are you sure you want to quit?'))) return;
+  if (ask && getVarOr('confirm-kill-polymer', true, null) && !(await yesOrNo('Are you sure you want to quit?'))) return;
   await runHooksAsync('kill-polymer-hook');
   try { await saveState(); } catch (e) { console.warn('polymer: saving state failed:', e); }
   await invoke('quit_app');
@@ -560,10 +563,11 @@ defineExCommand('mode', 'mode', ({ buf, args }) => setMajorMode(buf, args.endsWi
 
 
 defcommand('save-buffers-kill-polymer', { doc: 'Offer to save each modified file buffer, then quit.' }, async () => {
+  const asked = fileBuffers({ modified: true }).length > 0; // the save prompts count as asking
   for (const b of fileBuffers({ modified: true })) {
     if (await yesOrNo(`Save ${abbreviateFileName(b.file)}?`)) await saveBuffer(b, { confirm: yesOrNo });
   }
   const dirty = fileBuffers({ modified: true });
   if (dirty.length && !(await yesOrNo(`${dirty.length} modified buffer(s) not saved; quit anyway?`))) return;
-  return quitApp(true, { confirmed: dirty.length > 0 });
+  return quitApp(true, { ask: !asked });
 });
