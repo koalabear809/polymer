@@ -4,6 +4,7 @@ Polymer bundles the following, each under its own license (license files are inc
 next to the code where the upstream project provides one).
 
 - **web-tree-sitter** (MIT): `src/vendor/web-tree-sitter/`
+- **marked** 18.4.0 (MIT): `src/vendor/marked/`, Markdown rendering for the Markdown viewer.
 - **Tree-sitter grammars** (MIT): `src/grammars/<language>/`, prebuilt `.wasm` files and
   highlight queries from the tree-sitter-* projects; versions are listed in
   `src/grammars/README.md`.

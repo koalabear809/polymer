@@ -27,6 +27,7 @@ import './commands/drop.js';
 import { loadInitFile } from './commands/config.js';
 import './vim/index.js';
 import './syntax/index.js';
+import './markdown/viewer.js';
 import { reattachTerminals } from './terminal/term.js';
 import { restoreChosenTheme, initThemeDirectory, loadThemes, themesReady } from './themes/themes.js';
 import { initPerspectives } from './persp/persp.js';

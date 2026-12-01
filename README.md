@@ -73,8 +73,8 @@ find the same through the MCP tools `list_options` and `describe_option`.
 
 Buffers in a language with a bundled grammar get `treesit-mode` (shown as `TS` in the mode
 line): incremental parsing and highlighting of the visible lines. Bundled: JavaScript,
-TypeScript, TSX, JSON, CSS, HTML, Python, Rust, Go, C, C++, Bash, Lua, TOML, YAML
-(`src/grammars/`; each loads the first time it's needed).
+TypeScript, TSX, JSON, CSS, HTML, Python, Rust, Go, C, C++, Bash, Lua, TOML, YAML,
+Markdown (`src/grammars/`; each loads the first time it's needed).
 
 - Text objects: `if`/`af` function, `ic`/`ac` class (struct, impl, interface, enum, trait),
   `ia`/`aa` argument or parameter. Motions: `]f` `[f` `]c` `[c`.
@@ -84,9 +84,29 @@ TypeScript, TSX, JSON, CSS, HTML, Python, Rust, Go, C, C++, Bash, Lua, TOML, YAM
   defineTreesitLanguage('zig', {
     wasm: __dirname + 'tree-sitter-zig.wasm',
     highlights: __dirname + 'highlights.scm',
+    injections: __dirname + 'injections.scm', // optional: embedded languages
     modes: ['zig-mode'],
   })
   ```
+
+## Markdown
+
+Markdown buffers are highlighted with tree-sitter: headings by level, emphasis, code spans,
+links, lists and task boxes, quotes and tables, and fenced code in its own language.
+
+`SPC m v` (`markdown-view`) shows the document rendered, for reading: proportional text,
+sized headings, tables, images from local files and highlighted code. `SPC m v` or `e`
+goes back to the source at the same place. `SPC m p` (`markdown-preview`) shows it beside
+the source instead, re-rendering as you type and following the cursor.
+
+In the viewer: `j`/`k` scroll, `C-d`/`C-u` half a page, `gg`/`G` top/bottom, `]]`/`[[`
+next/previous heading, `o` jump to a heading, `TAB`/`S-TAB` select a link and `RET`
+follows it (or click it: web links open in your browser, Markdown files in the viewer),
+`+`/`-`/`0` text size, `q` quit. Options: `markdown-view-font-size`,
+`markdown-view-font-family`, `markdown-view-max-width`, `markdown-preview-follow`.
+
+Raw HTML in documents is filtered (no scripts, styles, frames or forms), and remote images
+are shown as links (the app only loads local images).
 
 ## Terminals
 

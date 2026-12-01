@@ -10,8 +10,15 @@
 //   defineTreesitLanguage('zig', {
 //     wasm: __dirname + 'tree-sitter-zig.wasm',      // file path, or 'app:...' for bundled files
 //     highlights: __dirname + 'highlights.scm',      // a path, { source: '...' }, or an array of these
+//     injections: __dirname + 'injections.scm',      // optional: other languages embedded in this one
 //     modes: ['zig-mode'],
 //   })
+//
+// Injections use the usual tree-sitter captures: @injection.content for the embedded text
+// and either @injection.language (a node naming the language, e.g. a code fence's info
+// string) or (#set! injection.language "name"). Each content node is parsed on its own
+// (named children, like Markdown's "> " continuation markers, are left out) and its
+// highlights are layered over the host's. Injections go one level deep.
 
 import { Parser, Language, Query } from '../vendor/web-tree-sitter/web-tree-sitter.js';
 import { defvar, getVarOr, setq, addHook, defcommand } from '../core/registry.js';
@@ -45,9 +52,13 @@ function initRuntime() {
  * Register (or update) a language.
  *   wasm        grammar file: a path, an 'app:<path>' URL for bundled files, or bytes
  *   highlights  query: a path, 'app:<path>', { source }, or an array of these (concatenated)
- *   modes       major modes (and their derived modes) that use this language
+ *   injections  optional query (same forms as highlights) for embedded languages
+ *   modes       major modes (and their derived modes) that use this language; none for a
+ *               language that is only ever injected (markdown_inline)
  *   filePattern optional RegExp: prefer this language when the file name matches
  *               (e.g. tsx for *.tsx in typescript-mode)
+ *   stackFaces  when true, nested captures add their faces to the enclosing ones instead
+ *               of replacing them (bold inside italic is both)
  */
 export function defineTreesitLanguage(name, opts) {
   const prev = languages.get(name);
@@ -55,12 +66,20 @@ export function defineTreesitLanguage(name, opts) {
     name,
     wasm: opts.wasm ?? prev?.wasm,
     highlights: opts.highlights ?? prev?.highlights ?? [],
+    injections: opts.injections ?? prev?.injections ?? [],
     modes: opts.modes ?? prev?.modes ?? [],
     filePattern: opts.filePattern ?? prev?.filePattern ?? null,
+    stackFaces: opts.stackFaces ?? prev?.stackFaces ?? false,
     loading: null, // reload on next use
   });
+  // Injected tools (and highlighted snippets) for this language are rebuilt on next use.
+  if (prev?.tools?.parser) prev.tools.parser.delete();
+  snippetCache.clear();
   // Re-attach buffers that might now use (or reload) this language.
-  for (const b of bufferList({ all: true })) if (b.treesit?.lang === name || !b.treesit) maybeEnable(b);
+  for (const b of bufferList({ all: true })) {
+    if (b.treesit?.lang === name || !b.treesit) maybeEnable(b);
+    else if (b.treesit.injections) b.treesit.injectionReady(); // it may be injected there
+  }
   return name;
 }
 
@@ -87,19 +106,69 @@ async function readQuery(src) {
   return (await readTextFile(src)).text;
 }
 
-/** Load a language's grammar and query (once). Resolves to { language, query }. */
+/**
+ * Load a language's grammar and queries (once). Resolves to { language, query, injections }
+ * (the queries are null when the language has none).
+ */
 export function loadTreesitLanguage(name) {
   const def = languages.get(name);
   if (!def) return Promise.reject(new PolymerError('treesit-error', `Unknown tree-sitter language: ${name}`));
   def.loading ??= (async () => {
     await initRuntime();
     const language = await Language.load(await readBytes(def.wasm));
-    const sources = await Promise.all([].concat(def.highlights).map(readQuery));
-    const query = sources.length ? new Query(language, sources.join('\n')) : null;
-    return { language, query };
+    const compile = async (srcs) => {
+      const sources = await Promise.all([].concat(srcs).map(readQuery));
+      return sources.length ? new Query(language, sources.join('\n')) : null;
+    };
+    const [query, injections] = await Promise.all([compile(def.highlights), compile(def.injections)]);
+    return { language, query, injections };
   })();
   def.loading.catch(() => { def.loading = null; });
   return def.loading;
+}
+
+const LANGUAGE_ALIASES = {
+  js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript', node: 'javascript',
+  ts: 'typescript', py: 'python', python3: 'python', rs: 'rust', golang: 'go',
+  sh: 'bash', shell: 'bash', zsh: 'bash', console: 'bash', 'c++': 'cpp', cc: 'cpp', h: 'c',
+  yml: 'yaml', jsonc: 'json', md: 'markdown',
+};
+
+/** A registered language's name from a name or alias as written ("JS", "py", ...), or null. */
+export function resolveLanguageName(name) {
+  const n = name?.toLowerCase();
+  const resolved = LANGUAGE_ALIASES[n] ?? n;
+  return resolved && languages.has(resolved) ? resolved : null;
+}
+
+/**
+ * A parser and queries for highlighting text that isn't a buffer's own language (injected
+ * code, snippets): { parser, query, injections, stack }, or null if the language is
+ * unknown, failed, or is still loading (then onReady is called once it has loaded).
+ */
+function languageTools(name, onReady) {
+  const def = languages.get(name);
+  if (!def) return null;
+  if (!def.tools) {
+    def.tools = 'loading';
+    def.toolWaiters = new Set();
+    loadTreesitLanguage(name).then(({ language, query, injections }) => {
+      const parser = new Parser();
+      parser.setLanguage(language);
+      def.tools = { parser, query, injections, stack: def.stackFaces };
+    }).catch(() => { def.tools = { failed: true }; }).finally(() => {
+      snippetGen++;
+      const waiters = def.toolWaiters;
+      def.toolWaiters = null;
+      for (const fn of waiters) fn();
+    });
+  }
+  if (def.tools === 'loading') {
+    // Everyone who asked while it loads is told, not just the first caller.
+    if (onReady) def.toolWaiters.add(onReady);
+    return null;
+  }
+  return def.tools.failed ? null : def.tools;
 }
 
 /** The language name for a buffer, from its major mode (and file name), or null. */
@@ -154,15 +223,24 @@ function attach(b) {
     version: 0,
     cache: new Map(), // line -> highlights; edits and reparses drop only the lines they affect
     pending: null,
+    injections: null, // injections query, if the language has one
+    edited: null, // [firstRow, lastRow] edited since the last reparse (for injections)
   };
   state.decorator = (buf, line) => lineHighlights(state, buf, line);
+  // An injected language finished loading: highlight again with it.
+  state.injectionReady = () => {
+    if (b.treesit !== state || !b.live) return;
+    state.cache.clear();
+    b.touch();
+  };
   b.treesit = state;
   b.decorators.push(state.decorator);
-  loadTreesitLanguage(lang).then(({ language, query }) => {
+  loadTreesitLanguage(lang).then(({ language, query, injections }) => {
     if (b.treesit !== state || !b.live) return;
     state.parser = new Parser();
     state.parser.setLanguage(language);
     state.query = query;
+    state.injections = injections;
     state.dirty = true;
     b.touch();
   }).catch((e) => {
@@ -194,7 +272,17 @@ export function ensureTree(b) {
       // Lines whose syntax changed (e.g. everything after a newly opened string) need new
       // highlights; the edited lines themselves were dropped when the edit happened.
       for (const r of old.getChangedRanges(s.tree)) dropRows(s, r.startPosition.row, r.endPosition.row);
+      // An edit inside injected text (a paragraph's inline markup) can change how the rest
+      // of it parses, e.g. typing the closing ** of a bold span that started lines above,
+      // while the host tree stays the same: drop every row of the injections it touched.
+      if (s.injections && s.edited) {
+        const [from, to] = s.edited;
+        for (const c of s.injections.captures(s.tree.rootNode, { startPosition: { row: from, column: 0 }, endPosition: { row: to + 1, column: 0 } })) {
+          if (c.name === 'injection.content') dropRows(s, c.node.startPosition.row, c.node.endPosition.row);
+        }
+      }
     }
+    s.edited = null;
     old?.delete();
     s.dirty = false;
     s.version++;
@@ -220,8 +308,16 @@ addHook('after-change-functions', function treesitAfterChange(b, from, to) {
   if (s.tree && s.pending) {
     s.tree.edit({ ...s.pending, newEndIndex: to, newEndPosition: { row: z.line, column: z.col } });
   }
-  if (s.pending) shiftRows(s, s.pending.startPosition.row, s.pending.oldEndPosition.row, z.line);
-  else s.cache.clear();
+  if (s.pending) {
+    const start = s.pending.startPosition.row;
+    const oldEnd = s.pending.oldEndPosition.row;
+    shiftRows(s, start, oldEnd, z.line);
+    // Remember which rows changed (in the new text's numbering) for ensureTree.
+    let e = s.edited;
+    if (e && e[0] > oldEnd) e = [e[0] + z.line - oldEnd, e[1] + z.line - oldEnd];
+    else if (e && e[1] > oldEnd) e = [e[0], e[1] + z.line - oldEnd];
+    s.edited = e ? [Math.min(e[0], start), Math.max(e[1], z.line)] : [start, z.line];
+  } else s.cache.clear();
   s.pending = null;
   s.dirty = true;
 });
@@ -287,42 +383,119 @@ function computeChunk(state, b, tree, start) {
   const limit = Math.min(b.lineCount, start + getVarOr('treesit-highlight-chunk', 150, b));
   let end = start + 1;
   while (end < limit && !state.cache.has(end)) end++; // stop at lines that are still highlighted
-  const caps = state.query.captures(tree.rootNode, {
-    startPosition: { row: start, column: 0 },
-    endPosition: { row: end, column: 0 },
-  });
-  // Captures on the same node arrive in pattern order; keep the last.
+  const items = highlightItems(state.query, tree, start, end, 0, false);
+  if (state.injections) items.push(...injectedItems(state.injections, tree, inputFor(b), start, end, state.injectionReady));
+  const rows = paintCaptures(items, start, end, (row) => b.lineText(row).length);
+  for (let row = start; row < end; row++) state.cache.set(row, rows.get(row) ?? []);
+}
+
+const rowRange = (start, end) => ({ startPosition: { row: start, column: 0 }, endPosition: { row: end, column: 0 } });
+
+/**
+ * A highlight query's captures in rows [start, end) (all rows when end is null) as paint
+ * items [{ len, sp, ep, face, layer, stack }]. Captures on the same node arrive in pattern
+ * order; the last one wins.
+ */
+function highlightItems(query, tree, start, end, layer, stack) {
   const byRange = new Map();
-  for (const c of caps) {
+  for (const c of query.captures(tree.rootNode, end === null ? {} : rowRange(start, end))) {
     if (IGNORED_CAPTURES.test(c.name)) continue;
     const n = c.node;
     const key = `${n.startIndex}:${n.endIndex}`;
     byRange.delete(key); // re-insert so ordering reflects the winner
-    byRange.set(key, { len: n.endIndex - n.startIndex, sp: n.startPosition, ep: n.endPosition, face: captureFace(c.name) });
+    byRange.set(key, { len: n.endIndex - n.startIndex, sp: n.startPosition, ep: n.endPosition, face: captureFace(c.name), layer, stack });
   }
-  const rows = paintCaptures([...byRange.values()], start, end, (row) => b.lineText(row).length);
-  for (let row = start; row < end; row++) state.cache.set(row, rows.get(row) ?? []);
+  return [...byRange.values()];
 }
 
-/** Captures [{ len, sp, ep, face }] -> Map(row -> [{ from, to, face, priority }]) for rows [start, end). */
+const cmpPos = (a, b) => a.row - b.row || a.column - b.column;
+
+/** The ranges of an injection's content node, without its named children. */
+function contentRanges(node) {
+  const out = [];
+  let from = { startIndex: node.startIndex, startPosition: node.startPosition };
+  const add = (endIndex, endPosition) => { if (endIndex > from.startIndex) out.push({ ...from, endIndex, endPosition }); };
+  for (const child of node.namedChildren) {
+    add(child.startIndex, child.startPosition);
+    from = { startIndex: child.endIndex, startPosition: child.endPosition };
+  }
+  add(node.endIndex, node.endPosition);
+  return out;
+}
+
+/**
+ * Paint items for the languages injected into `tree` (rows [start, end), or all when end
+ * is null): each injection's content is parsed with its language and highlighted on
+ * layer 1, over the host's highlights. `input` is the host's text (a string or a parser
+ * input callback); onReady is called when an injected language that was still loading
+ * has loaded. The result's `pending` is true when one of them is still loading.
+ */
+function injectedItems(injections, tree, input, start, end, onReady) {
+  const out = [];
+  out.pending = false;
+  for (const m of injections.matches(tree.rootNode, end === null ? {} : rowRange(start, end))) {
+    let content = null;
+    let lang = m.setProperties?.['injection.language'] ?? null;
+    for (const c of m.captures) {
+      if (c.name === 'injection.content') content = c.node;
+      else if (c.name === 'injection.language') lang = c.node.text;
+    }
+    const name = content && resolveLanguageName(lang);
+    const tools = name && languageTools(name, onReady);
+    if (name && languages.get(name).tools === 'loading') out.pending = true;
+    if (!tools?.query) continue;
+    const ranges = contentRanges(content);
+    if (!ranges.length) continue;
+    const sub = tools.parser.parse(input, null, { includedRanges: ranges });
+    if (!sub) continue;
+    // A node can span a gap between ranges (bold across "> " markers): paint only the
+    // parts inside them.
+    for (const it of highlightItems(tools.query, sub, start, end, 1, tools.stack)) {
+      if (ranges.length === 1) { out.push(it); continue; }
+      for (const r of ranges) {
+        const sp = cmpPos(it.sp, r.startPosition) > 0 ? it.sp : r.startPosition;
+        const ep = cmpPos(it.ep, r.endPosition) < 0 ? it.ep : r.endPosition;
+        if (cmpPos(sp, ep) < 0) out.push({ ...it, sp, ep });
+      }
+    }
+    sub.delete();
+  }
+  return out;
+}
+
+/**
+ * Captures [{ len, sp, ep, face, layer, stack }] -> Map(row -> [{ from, to, face, priority }])
+ * for rows [start, end). Lower layers paint first and outer ranges before inner ones; a
+ * capture replaces the faces under it, except that it adds to them when it's on a higher
+ * layer than they are (injected code keeps its code-block background) or `stack` is set.
+ */
 function paintCaptures(items, start, end, lineLength) {
-  items.sort((x, y) => y.len - x.len); // outer first; inner ranges paint over them
-  const paint = new Map(); // line -> array of faces per column
+  items.sort((x, y) => (x.layer ?? 0) - (y.layer ?? 0) || y.len - x.len);
+  const paint = new Map(); // line -> { face, base, layer } arrays, one entry per column
   for (const it of items) {
     const r0 = Math.max(start, it.sp.row);
     const r1 = Math.min(end - 1, it.ep.row);
+    const layer = it.layer ?? 0;
     for (let row = r0; row <= r1; row++) {
       const len = Math.min(lineLength(row), MAX_COLS);
       const from = row === it.sp.row ? it.sp.column : 0;
       const to = Math.min(row === it.ep.row ? it.ep.column : len, len);
       if (to <= from) continue;
-      let arr = paint.get(row);
-      if (!arr) { arr = new Array(len).fill(null); paint.set(row, arr); }
-      for (let i = from; i < to; i++) arr[i] = it.face;
+      let p = paint.get(row);
+      if (!p) {
+        // base: the faces from lower layers, which this layer's captures add to.
+        p = { face: new Array(len).fill(null), base: new Array(len).fill(null), layer: new Array(len).fill(0) };
+        paint.set(row, p);
+      }
+      for (let i = from; i < to; i++) {
+        if (p.layer[i] < layer) { p.base[i] = p.face[i]; p.layer[i] = layer; }
+        const under = it.stack ? p.face[i] : p.base[i];
+        p.face[i] = under ? `${under} ${it.face}` : it.face;
+      }
     }
   }
   const rows = new Map();
-  for (const [row, arr] of paint) {
+  for (const [row, { face: arr }] of paint) {
     const out = [];
     let i = 0;
     while (i < arr.length) {
@@ -340,12 +513,6 @@ function paintCaptures(items, start, end, lineLength) {
 // ---------------------------------------------------------------------------
 // Snippets (code that isn't in a buffer, e.g. fenced blocks in agent replies)
 
-const LANGUAGE_ALIASES = {
-  js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript', node: 'javascript',
-  ts: 'typescript', py: 'python', python3: 'python', rs: 'rust', golang: 'go',
-  sh: 'bash', shell: 'bash', zsh: 'bash', console: 'bash', 'c++': 'cpp', cc: 'cpp', h: 'c',
-  yml: 'yaml', jsonc: 'json',
-};
 const snippetCache = new Map(); // `${lang}\0${code}` -> Map(row -> decos)
 let snippetGen = 0;
 
@@ -361,46 +528,26 @@ export const snippetGeneration = () => snippetGen;
  * so the caller can try again).
  */
 export function highlightSnippet(langName, code, onReady) {
-  const name = LANGUAGE_ALIASES[langName?.toLowerCase()] ?? langName?.toLowerCase();
-  const def = name && languages.get(name);
-  if (!def || !code) return null;
+  const name = resolveLanguageName(langName);
+  if (!name || !code) return null;
   const key = `${name}\0${code}`;
   if (snippetCache.has(key)) return snippetCache.get(key);
-  if (!def.snippet) {
-    def.snippet = 'loading';
-    def.snippetWaiters = new Set();
-    loadTreesitLanguage(name).then(({ language, query }) => {
-      const parser = new Parser();
-      parser.setLanguage(language);
-      def.snippet = { parser, query };
-      snippetGen++;
-      for (const fn of def.snippetWaiters) fn();
-    }).catch(() => { def.snippet = { failed: true }; }).finally(() => { def.snippetWaiters = null; });
-  }
-  if (def.snippet === 'loading') {
-    // Everyone who asked while it loads is told, not just the first caller.
-    if (onReady) def.snippetWaiters.add(onReady);
-    return null;
-  }
-  const { parser, query, failed } = def.snippet;
-  if (failed || !query) return null;
-  const tree = parser.parse(code);
+  const tools = languageTools(name, onReady);
+  if (!tools?.query) return null;
+  const tree = tools.parser.parse(code);
   if (!tree) return null;
-  const byRange = new Map();
-  for (const c of query.captures(tree.rootNode)) {
-    if (IGNORED_CAPTURES.test(c.name)) continue;
-    const n = c.node;
-    const k = `${n.startIndex}:${n.endIndex}`;
-    byRange.delete(k);
-    byRange.set(k, { len: n.endIndex - n.startIndex, sp: n.startPosition, ep: n.endPosition, face: captureFace(c.name) });
-  }
+  const items = highlightItems(tools.query, tree, 0, null, 0, tools.stack);
+  const injected = tools.injections ? injectedItems(tools.injections, tree, code, 0, null, onReady) : [];
+  items.push(...injected);
   const lines = code.split('\n');
-  const rows = paintCaptures([...byRange.values()], 0, lines.length, (row) => lines[row]?.length ?? 0);
+  const rows = paintCaptures(items, 0, lines.length, (row) => lines[row]?.length ?? 0);
   tree.delete();
   if (snippetCache.size > 300) snippetCache.clear();
-  snippetCache.set(key, rows);
+  // Not cached while an injected language is loading, so the next call picks it up.
+  if (!injected.pending) snippetCache.set(key, rows);
   return rows;
 }
+
 
 // ---------------------------------------------------------------------------
 // treesit-mode
