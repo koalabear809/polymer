@@ -27,6 +27,7 @@ import { viewMetrics, fillColumnLimit } from '../core/view.js';
 import { highlightSnippet, snippetGeneration } from '../syntax/treesit.js';
 import { renderMarkdown } from './markdown.js';
 import { imageMimeType } from '../commands/image.js';
+import { toBase64 } from '../core/clipboard.js';
 
 defvar('agent-definitions', {
   'claude-code': { label: 'Claude Code', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'] },
@@ -294,6 +295,53 @@ function attachImage(b, image) {
   a.attachments.push({ n, ...image });
   if (b.point.pos < b.readOnlyBefore.pos) b.point.set(b.length);
   b.insert(`[image #${n}] `);
+  scheduleRedraw(b);
+}
+
+/**
+ * How the input refers to a file: "@path", relative to the agent's directory when inside
+ * it (ignoring case for Windows drive paths), quoted as @"path" when it has spaces
+ * (promptBlocks reads both).
+ */
+function mentionFor(b, path) {
+  const root = asDirectory(b.agent.cwd);
+  const fold = (s) => (/^[A-Za-z]:\//.test(s) ? s.toLowerCase() : s);
+  const inside = path.length > root.length && fold(path).startsWith(fold(root));
+  const rel = inside ? path.slice(root.length) : path;
+  return /\s/.test(rel) && !rel.includes('"') ? `@"${rel}"` : `@${rel}`;
+}
+
+// Image types agents accept in prompts; other images (svg, ico, ...) are mentioned instead.
+const PROMPT_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const MAX_DROPPED_IMAGE = 5 * 1024 * 1024; // bytes; bigger ones are mentioned instead
+
+/**
+ * Files dropped on the agent's window: images are attached (when the agent takes them),
+ * anything else, and directories, go into the input as @mentions. An image that can't be
+ * read or is too big is mentioned instead.
+ */
+async function dropFiles(b, paths) {
+  const takesImages = b.agent.client?.agentCapabilities?.promptCapabilities?.image;
+  for (const path of paths) {
+    if (!b.live) return;
+    if (b.point.pos < b.readOnlyBefore.pos) b.point.set(b.length);
+    const type = takesImages && imageMimeType(path);
+    if (PROMPT_IMAGE_TYPES.has(type)) {
+      try {
+        const buf = await invoke('read_binary_file', { path });
+        if (!b.live) return;
+        if (buf.byteLength <= MAX_DROPPED_IMAGE) {
+          attachImage(b, { mimeType: type, data: toBase64(new Uint8Array(buf)) });
+          continue;
+        }
+      } catch {
+        if (!b.live) return; // otherwise mention it instead
+      }
+    }
+    b.insert(`${mentionFor(b, path)} `);
+  }
+  b.state = 'insert';
+  b.touch();
   scheduleRedraw(b);
 }
 
@@ -766,6 +814,7 @@ export async function openAgent({ name = getVarOr('agent-default', 'claude-code'
     imageObjs: new Set(), fileImages: new Map(), // blob URLs to free (see releaseImages)
   };
   b.onPasteImage = (image) => attachImage(b, image);
+  b.onDropFiles = (paths) => dropFiles(b, paths);
   b.decorators.push((buf, line) => {
     // Input lines: the prompt (and an indent on continuation lines) is display-only text.
     const inputLine = buf.lineAt(buf.readOnlyBefore.pos);
@@ -922,12 +971,13 @@ async function promptBlocks(text, cwd, steerPrompts = [], images = []) {
   for (const im of images) blocks.push({ type: 'image', mimeType: im.mimeType, data: im.data });
   
   const seen = new Set();
-  for (const m of text.matchAll(/(?:^|\s)@([^\s]+)/g)) {
-    const path = expandFileName(m[1], cwd);
+  for (const m of text.matchAll(/(?:^|\s)@(?:"([^"\n]+)"|([^\s]+))/g)) {
+    const name = m[1] ?? m[2];
+    const path = expandFileName(name, cwd);
     if (seen.has(path)) continue;
     seen.add(path);
     try {
-      if ((await pathInfo(path)).isFile) blocks.push({ type: 'resource_link', uri: `file://${path}`, name: m[1] });
+      if ((await pathInfo(path)).isFile) blocks.push({ type: 'resource_link', uri: `file://${path}`, name });
     } catch { /* not a file */ }
   }
   return blocks;
@@ -1408,9 +1458,8 @@ defcommand('agent-add-context', { doc: 'Add the current file (and selected lines
   }
   const b = await openAgent({ display: false });
   displayBuffer(b, { otherWindow: true });
-  const rel = src.file.startsWith(b.agent.cwd) ? src.file.slice(b.agent.cwd.length) : src.file;
   b.point.set(b.length);
-  b.insert(`@${rel}${range} `);
+  b.insert(`${mentionFor(b, src.file)}${range} `);
   b.state = 'insert';
   b.touch();
 });

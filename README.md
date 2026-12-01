@@ -162,6 +162,9 @@ a terminal and `/login` once). Any ACP agent can be added with `defineAgent`.
 - Paste an image (a screenshot, say) into the input to send it with your message: it is
   attached as `[image #1]` with a preview above the input; delete that text to drop it.
 - From any file: `SPC a f` adds `@file` (and the selected lines) to the agent's input.
+- Drag files from your file manager onto the agent's window to add them to the input as
+  `@file` mentions (`@"path with spaces"`); images are attached like pasted ones. Files
+  dropped on any other window open there (directories in dired).
 - Conversations are saved as Markdown in `.polymer/agent/` under the agent's directory
   (`<start time>-<agent>.md`; tool calls with diffs and output, plans). `SPC a t` opens the
   current one, `SPC a T` browses them. Options: `agent-save-transcripts`,

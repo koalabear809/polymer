@@ -23,6 +23,7 @@ import './commands/dired.js';
 import './commands/filetree.js';
 import './commands/image.js';
 import './commands/language-modes.js';
+import './commands/drop.js';
 import { loadInitFile } from './commands/config.js';
 import './vim/index.js';
 import './syntax/index.js';
