@@ -365,6 +365,40 @@ Drag the divider between windows to resize them (double-click evens them out), o
 `C-w +` `C-w -` `C-w >` `C-w <` with counts, `C-w _` / `C-w |` to maximize, `C-w =` to
 balance (also under `SPC w`).
 
+## Sidebars
+
+A sidebar is a window along the left or right edge of the frame, as tall as the frame,
+that only ever shows its own buffer (`delete-other-windows` keeps it). The file tree
+(`SPC f t`) is one. Packages make their own, such as dashboards, from a render function.
+Polymer handles the buffer, keeps the cursor on the same item across refreshes, and
+gives it `sidebar-mode` keys: `RET` (or double-click) acts on the item, `g r` refreshes,
+and `q` hides the sidebar.
+
+```js
+defineSidebar('projects', {
+  side: 'right',                       // or 'left'
+  width: 260,                          // px (default: sidebar-width)
+  title: 'Projects',                   // the buffer is *Projects*
+  render: async () => [                // one item per line; may be async
+    { text: 'Projects', face: 'sidebar-heading' },
+    ...myProjects().map((p) => ({
+      text: `  ${p.name}`,
+      key: p.name,                     // keeps the cursor here across refreshes
+      col: 2,                          // cursor column on the line
+      faces: [{ from: 2, to: 2 + p.name.length, face: 'sidebar-item' }],
+      action: () => openProject(p),    // RET / double-click
+      data: p,                         // sidebarItemAtPoint().data
+    })),
+  ],
+  mode: 'projects-mode',               // optional: a mode derived from sidebar-mode, for more keys
+})
+toggleSidebar('projects')              // showSidebar / hideSidebar / focusSidebar
+refreshSidebar('projects')             // render again after the data changes
+```
+
+`createSidebar(id, buffer, { side, width })` puts a buffer you manage yourself in a
+sidebar, and `splitFrame(side, buffer, px)` is the window primitive underneath.
+
 ## Layout
 
 ```

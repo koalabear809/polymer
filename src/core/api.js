@@ -7,6 +7,7 @@ import * as keys from './keys.js';
 import * as buffer from './buffer.js';
 import * as modes from './modes.js';
 import * as windows from './window.js';
+import * as sidebar from './sidebar.js';
 import * as echo from './echo.js';
 import * as printer from './printer.js';
 import * as helm from './helm/helm.js';
@@ -96,6 +97,22 @@ export const api = {
   splitWindow: windows.splitWindow,
   deleteWindow: windows.deleteWindow,
   resizeWindow: windows.resizeWindow,
+  splitFrame: windows.splitFrame,
+
+  // sidebars (full-height windows at the frame's edge; see src/core/sidebar.js)
+  defineSidebar: sidebar.defineSidebar,
+  createSidebar: sidebar.createSidebar,
+  showSidebar: sidebar.showSidebar,
+  hideSidebar: sidebar.hideSidebar,
+  toggleSidebar: sidebar.toggleSidebar,
+  refreshSidebar: sidebar.refreshSidebar,
+  focusSidebar: sidebar.focusSidebar,
+  destroySidebar: sidebar.destroySidebar,
+  isSidebarVisible: sidebar.isSidebarVisible,
+  getSidebar: sidebar.getSidebar,
+  sidebarList: sidebar.sidebarList,
+  sidebarBuffer: sidebar.sidebarBuffer,
+  sidebarItemAtPoint: sidebar.sidebarItemAtPoint,
 
   // echo area
   message: echo.message,

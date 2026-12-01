@@ -662,46 +662,14 @@ body.helm-active #echo { display: none; }
 .image-stage img { position: absolute; left: 50%; top: 50%; transform-origin: center; user-select: none; }
 .image-error { margin: auto; padding: 24px; color: var(--error); }
 
-/* ---- sidebars ---- */
+/* ---- sidebars (src/core/sidebar.js) ---- */
 
-.sidebar {
-  position: fixed;
-  top: 0;
-  bottom: 0;
-  background: var(--bg-alt);
-  border-right: 1px solid var(--border);
-  overflow: auto;
-  z-index: 10;
-  box-shadow: 2px 0 4px rgba(0, 0, 0, 0.3);
-}
-
-.sidebar-left {
-  left: 0;
-  border-right: 1px solid var(--border);
-}
-
-.sidebar-right {
-  right: 0;
-  border-left: 1px solid var(--border);
-  border-right: none;
-  box-shadow: -2px 0 4px rgba(0, 0, 0, 0.3);
-}
-
-.sidebar::-webkit-scrollbar { width: 8px; }
-.sidebar::-webkit-scrollbar-thumb { background: var(--bg-hl); border-radius: 4px; }
-.sidebar::-webkit-scrollbar-corner { background: transparent; }
-
-.sidebar:focus,
-.sidebar.sidebar-focused {
-  outline: none;
-  border-right-color: var(--accent);
-}
-
-.sidebar-right:focus,
-.sidebar-right.sidebar-focused {
-  border-left-color: var(--accent);
-  border-right-color: var(--border);
-}
+/* Sidebar windows run the frame's full height, slightly set off from the editing area. */
+.window.sidebar-window .window-body { background: var(--bg-alt); }
+/* Faces for defineSidebar items. */
+.sidebar-heading { color: var(--accent); font-weight: bold; }
+.sidebar-item { color: var(--fg); }
+.sidebar-dim { color: var(--fg-dim); }
 
 /* ---- file tree ---- */
 

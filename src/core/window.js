@@ -37,6 +37,7 @@ export class Window {
     // another one shows that buffer in a normal window instead.
     this.dedicated = false;
     this.sidebarId = null;
+    this.sidebarSide = null; // 'left' | 'right' for a window along the frame's edge (splitFrame)
     this.scrollTop = 0;
     this.scrollLeft = 0;
     this.renderedBuffer = null;
@@ -191,6 +192,40 @@ export function splitWindow(win = selected, side = 'below') {
   return nw;
 }
 
+/**
+ * Split the whole frame: a new window showing `buffer` along its left or right edge, as
+ * tall as the frame and `px` pixels wide (sidebars). Returns the new window.
+ */
+export function splitFrame(side, buffer, px) {
+  const nw = new Window(buffer);
+  const node = leaf(nw);
+  const frameW = container?.getBoundingClientRect().width || 1200;
+  const frac = Math.max(0.05, Math.min(0.6, px / frameW)); // of the whole frame
+  if (root.type === 'split' && root.dir === 'row') {
+    // Already a row: one more column at its edge. Its width comes from the columns that
+    // aren't sidebars, in proportion (other sidebars keep theirs); weights become
+    // fractions of the frame.
+    const total = root.weights.reduce((a, b) => a + b, 0) || 1;
+    const isSidebar = (n) => n.type === 'leaf' && !!n.window.sidebarSide;
+    const fractions = root.weights.map((w) => w / total);
+    const sidebarsFrac = fractions.reduce((s, f, k) => (isSidebar(root.children[k]) ? s + f : s), 0);
+    const room = 1 - sidebarsFrac;
+    const take = Math.min(frac, room * 0.9);
+    root.weights = fractions.map((f, k) => (isSidebar(root.children[k]) || !room ? f : (f * (room - take)) / room));
+    if (side === 'left') { root.children.unshift(node); root.weights.unshift(take); }
+    else { root.children.push(node); root.weights.push(take); }
+  } else {
+    const w = frac / (1 - frac);
+    root = side === 'left'
+      ? { type: 'split', dir: 'row', children: [node, root], weights: [w, 1] }
+      : { type: 'split', dir: 'row', children: [root, node], weights: [1, w] };
+  }
+  layoutDirty = true;
+  scheduleRedisplay();
+  runHooks('window-configuration-change-hook');
+  return nw;
+}
+
 export function deleteWindow(win = selected) {
   const found = findLeaf(root, win);
   if (!found) throw new PolymerError('error', 'Window is not live');
@@ -200,7 +235,17 @@ export function deleteWindow(win = selected) {
   const order = windowList();
   parent.children.splice(i, 1);
   const [freed] = parent.weights.splice(i, 1);
-  parent.weights[Math.max(0, i - 1)] += freed;
+  const isSidebar = (n) => n?.type === 'leaf' && !!n.window.sidebarSide;
+  if (win.sidebarSide) {
+    // A sidebar gives its width back to every other column, in proportion, as splitFrame
+    // took it: showing and hiding one leaves the other columns as they were.
+    const rest = parent.weights.reduce((sum, w, k) => (isSidebar(parent.children[k]) ? sum : sum + w), 0);
+    parent.weights = parent.weights.map((w, k) => (isSidebar(parent.children[k]) || !rest ? w : w + (freed * w) / rest));
+  } else {
+    // The space goes to a neighbour: the one before, unless that's a sidebar.
+    const k = i > 0 && !isSidebar(parent.children[i - 1]) ? i - 1 : Math.min(i, parent.children.length - 1);
+    parent.weights[k] += freed;
+  }
   if (parent.children.length === 1) {
     // Collapse the split into its remaining child.
     const only = parent.children[0];
@@ -218,9 +263,11 @@ export function deleteWindow(win = selected) {
     }
   }
   if (selected === win) {
+    // The nearest window before it (else after it) that isn't a sidebar.
     const idx = order.indexOf(win);
-    const remaining = windowList();
-    selectWindow(remaining[Math.max(0, Math.min(idx - 1, remaining.length - 1))] ?? remaining[0]);
+    const normal = (w) => w !== win && !w.dedicated;
+    const next = order.slice(0, idx).reverse().find(normal) ?? order.slice(idx + 1).find(normal) ?? windowList()[0];
+    selectWindow(next);
   }
   layoutDirty = true;
   scheduleRedisplay();
@@ -255,6 +302,7 @@ export function windowConfiguration() {
         prevBuffers: [...w.prevBuffers],
         dedicated: w.dedicated,
         sidebarId: w.sidebarId,
+        sidebarSide: w.sidebarSide,
       };
     }
     return { type: 'split', dir: node.dir, weights: [...node.weights], children: node.children.map(snap) };
@@ -278,7 +326,7 @@ export function setWindowConfiguration(config, fallback) {
       w.point.set(live ? n.point : buf.point.pos);
       w.scrollTop = live ? n.scrollTop ?? 0 : 0;
       w.prevBuffers = (n.prevBuffers ?? []).filter((b) => b.live && b !== buf);
-      if (live && n.dedicated) { w.dedicated = true; w.sidebarId = n.sidebarId ?? null; }
+      if (live && n.dedicated) { w.dedicated = true; w.sidebarId = n.sidebarId ?? null; w.sidebarSide = n.sidebarSide ?? null; }
       if (n.selected) sel = w;
       return leaf(w);
     }
@@ -297,8 +345,26 @@ export function setWindowConfiguration(config, fallback) {
   runHooks('window-configuration-change-hook');
 }
 
+/** Make `win` the only window, except for sidebars (frame-edge windows), which stay. */
 export function deleteOtherWindows(win = selected) {
-  root = leaf(win);
+  const sides = win.sidebarSide ? [] : windowList().filter((w) => w !== win && w.sidebarSide);
+  if (!sides.length) {
+    root = leaf(win);
+  } else {
+    // Sidebars keep their widths; the rest of the frame is `win`'s.
+    const width = (w) => w.el?.getBoundingClientRect().width || 300;
+    const frameW = container?.getBoundingClientRect().width || 1200;
+    const left = sides.filter((w) => w.sidebarSide === 'left');
+    const right = sides.filter((w) => w.sidebarSide === 'right');
+    const order = [...left, win, ...right];
+    const used = sides.reduce((a, w) => a + width(w), 0);
+    root = {
+      type: 'split',
+      dir: 'row',
+      children: order.map(leaf),
+      weights: order.map((w) => (w === win ? Math.max(100, frameW - used) : width(w))),
+    };
+  }
   selectWindow(win);
   layoutDirty = true;
   scheduleRedisplay();
@@ -366,6 +432,7 @@ export function replaceBufferInWindows(buf) {
       if (windowList().length > 1) { deleteWindow(w); continue; }
       w.dedicated = false; // the sole window: let it show something else
       w.sidebarId = null;
+      w.sidebarSide = null;
     }
     w.prevBuffers = w.prevBuffers.filter((b) => b !== buf && b.live);
     const next = w.prevBuffers[0] ?? bufferList().find((b) => b !== buf);
@@ -424,6 +491,11 @@ function buildLayout(node) {
       w.modeLineEl.className = 'mode-line';
       w.el.append(w.headerLineEl, body, w.modeLineEl);
       w.el.addEventListener('mousedown', (e) => onWindowMouseDown(w, e));
+      // (window, offset, event): sidebars act on the item, for example.
+      w.el.addEventListener('dblclick', (e) => {
+        if (e.button !== 0 || !w.bodyEl.contains(e.target)) return;
+        runHooks('mouse-double-click-hook', w, offsetFromEvent(w, e), e);
+      });
       // Buffers can take over the wheel (a terminal scrolls its own history).
       body.addEventListener('wheel', (e) => {
         if (w.buffer?.onWheel && w.buffer.onWheel(e, w)) e.preventDefault();
@@ -656,6 +728,7 @@ function renderWindow(win) {
     win.point.set(newPoint);
   }
   win.el.classList.toggle('selected', isSel);
+  win.el.classList.toggle('sidebar-window', !!win.sidebarSide);
   renderModeLine(win);
 }
 
