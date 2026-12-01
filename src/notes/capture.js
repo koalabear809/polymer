@@ -97,7 +97,7 @@ function closeCaptureBuffer(b) {
 defcommand('notes-capture-finish', { doc: 'Save this capture as a new note, titled by its first line (C-c C-c).' }, async () => {
   const b = captureBuffer();
   if (b.state === 'insert') await call('vim-normal-state');
-  const lines = b.getText().replace(/^\s+/, '').split('\n');
+  const lines = b.getText().split('\n');
   const title = (lines[0] ?? '').replace(/^#+\s*/, '').trim();
   if (!title) throw userError('Empty note');
   const path = await createNote(title, lines.slice(1).join('\n'));
