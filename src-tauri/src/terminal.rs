@@ -635,14 +635,31 @@ mod tests {
         let mut child = pair.slave.spawn_command(cmd).unwrap();
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().unwrap();
+        let mut writer = pair.master.take_writer().unwrap();
+        // Read on another thread, so a PTY that never answers fails the test instead of
+        // blocking it forever.
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 || tx.send(buf[..n].to_vec()).is_err() { break; }
+            }
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         let mut out = String::new();
-        let mut buf = [0u8; 1024];
-        while let Ok(n) = reader.read(&mut buf) {
-            if n == 0 { break; }
-            out.push_str(&String::from_utf8_lossy(&buf[..n]));
-            if out.contains("polymer-ok") { break; }
+        let mut answered = false;
+        while !out.contains("polymer-ok") {
+            let Ok(chunk) = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) else { break };
+            out.push_str(&String::from_utf8_lossy(&chunk));
+            // Windows' ConPTY first asks where the cursor is (ESC[6n) and waits for the
+            // answer before running anything; a terminal replies with its position.
+            if !answered && out.contains("\x1b[6n") {
+                writer.write_all(b"\x1b[1;1R").unwrap();
+                writer.flush().unwrap();
+                answered = true;
+            }
         }
-        let _ = child.wait();
+        let _ = child.kill();
         assert!(out.contains("polymer-ok"), "got {out:?}");
     }
 }
