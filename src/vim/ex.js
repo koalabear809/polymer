@@ -4,7 +4,7 @@
 //   defineExCommand('hello', 'he', ({ args }) => message('hello %s', args))
 // The second argument is the shortest accepted abbreviation.
 
-import { defcommand, getVarOr, setq, setLocal, call, fboundp, boundp, runHooksAsync } from '../core/registry.js';
+import { defcommand, defvar, getVarOr, setq, setLocal, call, fboundp, boundp, runHooksAsync } from '../core/registry.js';
 import { readString, yesOrNo } from '../core/helm/helm.js';
 import { message } from '../core/echo.js';
 import { PolymerError } from '../core/errors.js';
@@ -173,12 +173,18 @@ function fileBuffers({ modified = false } = {}) {
   return bufferList({ all: true }).filter((x) => x.file && (!modified || x.modified));
 }
 
-async function quitApp(force) {
+defvar('confirm-kill-polymer', true, {
+  doc: 'When true, quitting from the keyboard (:q on the last window, :qa, ...) asks "Are you sure?" first. The window\'s close button doesn\'t ask.',
+});
+
+/** Quit the app. `confirmed`: the user already agreed to quit, so don't ask again. */
+async function quitApp(force, { confirmed = false } = {}) {
   if (!force) {
     const dirty = fileBuffers({ modified: true });
     if (dirty.length) throw userError(`No write since last change for ${dirty.map((d) => d.name).join(', ')} (add ! to override)`);
   }
   if (!isTauri) throw userError('Not running in the app');
+  if (!confirmed && getVarOr('confirm-kill-polymer', true, null) && !(await yesOrNo('Are you sure you want to quit?'))) return;
   await runHooksAsync('kill-polymer-hook');
   try { await saveState(); } catch (e) { console.warn('polymer: saving state failed:', e); }
   await invoke('quit_app');
@@ -559,5 +565,5 @@ defcommand('save-buffers-kill-polymer', { doc: 'Offer to save each modified file
   }
   const dirty = fileBuffers({ modified: true });
   if (dirty.length && !(await yesOrNo(`${dirty.length} modified buffer(s) not saved; quit anyway?`))) return;
-  return quitApp(true);
+  return quitApp(true, { confirmed: dirty.length > 0 });
 });
