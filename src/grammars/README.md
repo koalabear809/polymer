@@ -27,5 +27,11 @@ queries come before TypeScript's, C's before C++'s).
 | yaml | `@tree-sitter-grammars/tree-sitter-yaml` 0.7.1 |
 | markdown, markdown_inline | `tree-sitter-grammars/tree-sitter-markdown` 0.5.4 (`.wasm` files from the GitHub release; queries written for Polymer, based on upstream and nvim-treesitter) |
 
+`html/injections.scm` was written for Polymer (`<script>`/`<style>` contents).
+
+Languages that aren't bundled can be installed on demand (`treesit-install-grammar`); their
+sources are in `src/syntax/grammars.js`, with Polymer's own query overrides in
+`src/syntax/queries/`.
+
 To add a language from a package instead, see `defineTreesitLanguage` in
 `src/syntax/treesit.js`.

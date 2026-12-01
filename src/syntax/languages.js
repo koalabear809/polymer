@@ -14,7 +14,8 @@ bundled('typescript', ['typescript-mode']);
 bundled('tsx', ['typescript-mode'], { filePattern: /\.tsx$/ });
 bundled('json', ['json-mode']);
 bundled('css', ['css-mode']);
-bundled('html', ['html-mode']);
+// <script> and <style> contents are JavaScript/TypeScript and CSS.
+bundled('html', ['html-mode'], { injections: 'app:grammars/html/injections.scm' });
 bundled('python', ['python-mode']);
 bundled('rust', ['rust-mode']);
 bundled('go', ['go-mode']);

@@ -13,6 +13,8 @@ use tauri::Manager;
 struct AppInfo {
     version: String,
     platform: &'static str,
+    /// CPU architecture: "x86_64", "aarch64", ... (language server downloads pick by it).
+    arch: &'static str,
     config_dir: Option<PathBuf>,
     home_dir: Option<PathBuf>,
     cwd: Option<PathBuf>,
@@ -33,6 +35,7 @@ fn app_info(app: tauri::AppHandle) -> AppInfo {
     AppInfo {
         version: app.package_info().version.to_string(),
         platform: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
         config_dir: config_dir(&app),
         home_dir: app.path().home_dir().ok(),
         cwd: std::env::current_dir().ok(),

@@ -74,7 +74,17 @@ find the same through the MCP tools `list_options` and `describe_option`.
 Buffers in a language with a bundled grammar get `treesit-mode` (shown as `TS` in the mode
 line): incremental parsing and highlighting of the visible lines. Bundled: JavaScript,
 TypeScript, TSX, JSON, CSS, HTML, Python, Rust, Go, C, C++, Bash, Lua, TOML, YAML,
-Markdown (`src/grammars/`; each loads the first time it's needed).
+Markdown (`src/grammars/`; each loads the first time it's needed). `<script>` and `<style>`
+in HTML (and Svelte, Vue, Astro) are highlighted as JavaScript/TypeScript (`lang="ts"`) and CSS.
+
+Grammars for Java, Kotlin, Scala, Ruby, PHP, C#, Swift, Haskell, OCaml, Elixir, Julia, R,
+Zig, Make and Svelte aren't bundled (they're large) but can be installed: visiting such a
+file asks once whether to (`treesit-auto-install`: `'ask'`, `true` or `false`), and
+`SPC h t g` (`M-x treesit-install-grammar`) installs any; `treesit-update-grammar` and
+`treesit-uninstall-grammar` too. They're downloaded from npm (checked against the registry's
+sha512) or GitHub releases (checked against GitHub's sha256) into `~/.polymer/grammars/`
+(`treesit-grammars-directory`); output goes to `*treesit install*`. A package can add one with
+`defineTreesitGrammarSource(name, { modes, npm, wasm })` (see `src/syntax/grammars.js`).
 
 - Text objects: `if`/`af` function, `ic`/`ac` class (struct, impl, interface, enum, trait),
   `ia`/`aa` argument or parameter. Motions: `]f` `[f` `]c` `[c`.
@@ -114,6 +124,69 @@ buffers in the same mode.
   ```
   Candidates may be returned as a promise, and as `{ items, incomplete: true }` to be asked
   again as the prefix grows.
+
+## Language servers (LSP)
+
+Visiting a file starts its language server (if it's installed and on your PATH) for the
+file's project and turns on `lsp-mode` (`LSP` in the mode line). One server serves every
+buffer of its project. Servers are known for ~40 languages: TypeScript/JavaScript
+(`typescript-language-server`), Python (`basedpyright`, `pyright`, `pylsp`), Rust
+(`rust-analyzer`), Go (`gopls`), C/C++ (`clangd`), Lua, Bash, JSON/CSS/HTML
+(`vscode-langservers-extracted`), YAML, TOML (`taplo`), Markdown (`marksman`), Java, Kotlin,
+Scala, Ruby, PHP, C#, F#, Swift, Zig, Haskell, OCaml, Elixir, Erlang, Dart, Clojure, Nix,
+Terraform, Elm, Svelte, Vue, Astro, Dockerfile, SQL, LaTeX, CMake, Gleam, Julia, R, Perl,
+GraphQL and Protobuf. `M-x lsp-describe-servers` lists them with how each installs and
+whether it is; the first available one for a mode wins.
+
+Servers that aren't installed can be installed by Polymer into `~/.polymer/servers/<name>/`
+(`lsp-servers-directory`). Visiting a file whose server is missing asks once whether to
+install it (`lsp-auto-install`: `'ask'`, `true` or `false`); `SPC l w i` (`M-x
+lsp-install-server`) installs any, `SPC l w u` (`lsp-update-server`) reinstalls the latest,
+`SPC l w x` (`lsp-uninstall-server`) removes one. A server Polymer installed is used in preference to
+one on PATH. Installs use npm, pip (a virtualenv), `go install`, `cargo install`, gem,
+`dotnet tool`, rustup, or a release download from GitHub (checked against its sha256 when
+GitHub publishes one), so the matching tool (Node.js, Python, Go, ...) must be on PATH;
+output goes to `*lsp install*`. A few servers can only be installed by hand (jdtls,
+sourcekit-lsp, terraform-ls, ...): `lsp-install-server` says how.
+
+- Diagnostics are underlined, with the line's first message at its end; the message at
+  point shows in the echo area. `] d` / `[ d` move between them, `SPC l e l` lists them all.
+- Completion comes from the server as you type (before the word completion), with
+  documentation beside the popup; auto-imports are applied.
+- `g d` definition, `g D` declaration, `g r` references, `g I` implementation (`C-o` comes
+  back), `K` documentation (again: in `*Help*`); signatures show while typing arguments.
+- `SPC l` is the LSP leader (in visual state, format and code actions use the selection):
+
+  | Keys | | Keys | |
+  |---|---|---|---|
+  | `a` | code actions | `g d` `g D` | definition, declaration |
+  | `r` | rename | `g r` `g i` `g t` | references, implementation, type definition |
+  | `f` | format | `g s` `g S` | symbols in the file / project |
+  | `o` | organize imports | `e l` `e n` `e p` | list / next / previous diagnostic |
+  | `h` | documentation | `w s` `w r` `w q` | start / restart / shut down the server |
+  | `k` | signature | `w d` `w l` `w a` | session info, server log, all servers |
+  | `H` | highlight the symbol's occurrences | `w i` `w u` `w x` | install / update / uninstall a server |
+  | `s` `S` | symbols in the file / project | `T d` `T e` `T s` | toggle inline diagnostics, echoed diagnostic, signature help |
+  | `d` `R` | definition, references | `T f` `T p` `T a` | toggle format on save, progress, auto start |
+  | `n` `p` | next / previous diagnostic | `T m` | toggle `lsp-mode` in this buffer |
+  | `l` | start a server here | | |
+- Options: `lsp-auto-start`, `lsp-format-on-save`, `lsp-diagnostics-inline`,
+  `lsp-diagnostics-inline-severity`, `lsp-diagnostics-echo`, `lsp-signature-help`,
+  `lsp-progress` (what servers are busy with, in the echo area), `lsp-server-settings`,
+  `lsp-disabled-servers`, `lsp-root-function`, `lsp-log-io`.
+- `M-x lsp` in a buffer without a known server asks for the command to run. To add or
+  change a server for good:
+  ```js
+  defineLanguageServer('my-ls', {
+    modes: ['my-mode'],
+    command: 'my-language-server', args: ['--stdio'],
+    rootMarkers: ['my.toml'],        // the project root: nearest directory with one (else git)
+    settings: { my: { lint: true } }, // answers workspace/configuration
+    install: { npm: ['my-language-server'], bin: 'my-language-server' }, // see src/lsp/install.js
+    priority: 10,                     // beats the built-in ones for the same mode
+  })
+  setq('lsp-server-settings', { 'rust-analyzer': { 'rust-analyzer': { check: { command: 'clippy' } } } })
+  ```
 
 ## Markdown
 

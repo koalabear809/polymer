@@ -4,3 +4,4 @@ import './treesit.js';
 import './languages.js';
 import './textobjects.js';
 import './keys.js';
+import './grammars.js';

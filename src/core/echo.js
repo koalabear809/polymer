@@ -60,3 +60,6 @@ export function errorMessage(err) {
 export function echo(text) { show(text, 'dim'); }
 
 export function clearEcho() { show(''); }
+
+/** What the echo area shows now. */
+export const echoText = () => el?.textContent ?? '';

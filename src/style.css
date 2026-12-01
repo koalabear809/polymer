@@ -414,6 +414,23 @@ body.helm-active #echo { display: none; }
   color: var(--fg-muted);
 }
 
+/* ---- language servers (src/lsp) ---- */
+
+.lsp-diag { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-skip-ink: none; text-underline-offset: 3px; }
+.lsp-diag-error { text-decoration-color: var(--error); }
+.lsp-diag-warning { text-decoration-color: var(--yellow); }
+.lsp-diag-info { text-decoration-color: var(--accent); }
+.lsp-diag-hint { text-decoration-style: dotted; text-decoration-color: var(--fg-dim); }
+.lsp-unnecessary { opacity: 0.55; text-decoration-line: none; }
+.lsp-deprecated { text-decoration-line: line-through; }
+.virtual.lsp-inline { font-style: italic; }
+.virtual.lsp-inline-error { color: color-mix(in srgb, var(--error) 80%, var(--bg)); }
+.virtual.lsp-inline-warning { color: color-mix(in srgb, var(--yellow) 75%, var(--bg)); }
+.virtual.lsp-inline-info, .virtual.lsp-inline-hint { color: var(--fg-dim); }
+.lsp-highlight { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.lsp-highlight-write { background: color-mix(in srgb, var(--match) 22%, transparent); }
+.completion-doc.lsp-hover { max-width: min(90ch, 70vw); color: var(--fg); }
+
 /* ---- vim ---- */
 
 .region { background: var(--region); }

@@ -18,6 +18,7 @@ import * as loader from './loader.js';
 import * as files from './files.js';
 import * as vim from '../vim/core.js';
 import * as treesit from '../syntax/treesit.js';
+import * as grammars from '../syntax/grammars.js';
 import * as terminal from '../terminal/term.js';
 import * as themes from '../themes/themes.js';
 import * as persp from '../persp/persp.js';
@@ -27,6 +28,8 @@ import * as mcp from '../mcp/mcp.js';
 import * as vimEx from '../vim/ex.js';
 import * as vimRegisters from '../vim/registers.js';
 import * as completion from '../completion/completion.js';
+import * as lsp from '../lsp/lsp.js';
+import * as lspServers from '../lsp/servers.js';
 
 export const api = {
   // registry
@@ -149,6 +152,8 @@ export const api = {
   treesitTree: treesit.treesitTree,
   treesitNodeAt: treesit.nodeAt,
   treesitLanguageForBuffer: treesit.languageForBuffer,
+  defineTreesitGrammarSource: grammars.defineTreesitGrammarSource,
+  treesitInstallGrammar: grammars.installGrammar,
 
   // themes
   defineTheme: themes.defineTheme,
@@ -180,6 +185,13 @@ export const api = {
   openAgent: agent.openAgent,
   agentSend: agent.agentSend,
   addAgentMcpProvider: agent.addAgentMcpProvider,
+
+  // language servers
+  defineLanguageServer: lspServers.defineLanguageServer,
+  languageServers: lspServers.languageServers,
+  lspAttach: lsp.lspAttach,
+  lspDetach: lsp.lspDetach,
+  lspApplyWorkspaceEdit: lsp.applyWorkspaceEdit,
 
   // MCP
   defineMcpTool: mcp.defineMcpTool,

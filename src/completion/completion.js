@@ -13,7 +13,8 @@
 //     // or { items, incomplete }. With incomplete (or `cache: false`) candidates are
 //     // fetched again as the prefix changes; otherwise they're filtered here.
 //     candidates: ({ buffer, prefix, start, pos, signal, manual }) => [...],
-//     minPrefix: 2,           // shortest prefix that completes automatically (default: completion-minimum-prefix-length)
+//     minPrefix: 2,           // shortest prefix that completes automatically (default: completion-minimum-prefix-length);
+//                             // may be a function (buf, { start, text }) => number | undefined
 //     match: 'fuzzy',         // 'fuzzy', 'prefix', or false (show candidates as given)
 //     doc: (cand, ctx) => '', // documentation for the selected candidate (may be async)
 //     insert: (cand, ctx) => {},     // custom insertion (default: replace the prefix with insertText)
@@ -103,7 +104,9 @@ function prefixOf(backend, b, pos, ctx) {
   return { start, text: b.getText(start, pos) };
 }
 
-const minPrefixOf = (backend, b) => backend.minPrefix ?? getVarOr('completion-minimum-prefix-length', 2, b);
+/** A backend's minPrefix may be a function (buf, prefix) => number | undefined. */
+const minPrefixOf = (backend, b, pre) => (typeof backend.minPrefix === 'function' ? backend.minPrefix(b, pre) : backend.minPrefix)
+  ?? getVarOr('completion-minimum-prefix-length', 2, b);
 
 function normalizeCandidate(c, backend) {
   const cand = typeof c === 'string' ? { label: c } : { ...c, label: String(c.label ?? c.insertText ?? '') };
@@ -192,7 +195,7 @@ export async function completionBegin({ manual = false } = {}) {
     const members = group.filter((backend) => prefixOf(backend, b, pos, { manual })?.start === pre.start);
     const lead = members[0];
     // A backend that claims the text decides: too short a prefix means no completion.
-    if (!manual && pre.text.length < minPrefixOf(lead, b)) return false;
+    if (!manual && pre.text.length < minPrefixOf(lead, b, pre)) return false;
     const controller = new AbortController();
     const ctx = { buffer: b, prefix: pre.text, start: pre.start, pos, manual, signal: controller.signal };
     const { items, incomplete } = await fetchCandidates(members, ctx);

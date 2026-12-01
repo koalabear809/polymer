@@ -28,6 +28,7 @@ import './completion/index.js';
 import { loadInitFile } from './commands/config.js';
 import './vim/index.js';
 import './syntax/index.js';
+import { initInstalledGrammars } from './syntax/grammars.js';
 import './markdown/viewer.js';
 import { reattachTerminals } from './terminal/term.js';
 import { restoreChosenTheme, initThemeDirectory, loadThemes, themesReady } from './themes/themes.js';
@@ -35,6 +36,8 @@ import { initPerspectives } from './persp/persp.js';
 import './git/index.js';
 import './agent/index.js';
 import { killOrphanAgents } from './agent/agent.js';
+import './lsp/index.js';
+import { killOrphanLanguageServers } from './lsp/lsp.js';
 import { startMcpServer } from './mcp/mcp.js';
 import { scheduleStartupUpdateCheck } from './updates/updates.js';
 
@@ -93,6 +96,8 @@ async function boot() {
     try { await fn(); } catch (e) { e.message = `${name}: ${e.message}`; reportError(e); }
   };
   await step('files', () => initFiles());
+  // Language servers from before a reload; before any file is visited (and starts new ones).
+  await step('language servers', () => killOrphanLanguageServers());
   let config = null; // { noInit }, once the config directory is known
   await step('config', async () => { config = await initLoader(); });
   // Themes load before init.js so it can pick one with setq('theme', ...). With -q (or
@@ -106,6 +111,9 @@ async function boot() {
     if (config.noInit) message('Skipped init.js (POLYMER_NO_INIT / -q)');
     else await loadInitFile();
   });
+  // Tree-sitter grammars installed with treesit-install-grammar: after init.js (which may
+  // set treesit-grammars-directory), before files are visited.
+  await step('grammars', () => initInstalledGrammars());
   await step('saved state', async () => {
     await restoreState();
     await themesReady(); // init.js may have started loading another theme directory

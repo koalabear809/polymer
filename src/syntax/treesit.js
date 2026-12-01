@@ -85,6 +85,16 @@ export function defineTreesitLanguage(name, opts) {
 
 export const treesitLanguages = () => [...languages.values()];
 
+/** Forget a language (buffers using it are detached). */
+export function removeTreesitLanguage(name) {
+  const def = languages.get(name);
+  if (!def) return;
+  languages.delete(name);
+  if (def.tools?.parser) def.tools.parser.delete();
+  snippetCache.clear();
+  for (const b of bufferList({ all: true })) if (b.treesit?.lang === name) maybeEnable(b);
+}
+
 async function readBytes(src) {
   if (src instanceof Uint8Array) return src;
   if (src instanceof ArrayBuffer) return new Uint8Array(src);
@@ -113,18 +123,32 @@ async function readQuery(src) {
 export function loadTreesitLanguage(name) {
   const def = languages.get(name);
   if (!def) return Promise.reject(new PolymerError('treesit-error', `Unknown tree-sitter language: ${name}`));
-  def.loading ??= (async () => {
-    await initRuntime();
-    const language = await Language.load(await readBytes(def.wasm));
-    const compile = async (srcs) => {
-      const sources = await Promise.all([].concat(srcs).map(readQuery));
-      return sources.length ? new Query(language, sources.join('\n')) : null;
-    };
-    const [query, injections] = await Promise.all([compile(def.highlights), compile(def.injections)]);
-    return { language, query, injections };
-  })();
+  def.loading ??= compileTreesitLanguage(def);
   def.loading.catch(() => { def.loading = null; });
   return def.loading;
+}
+
+/**
+ * Load a grammar and compile its queries without registering anything ({ wasm,
+ * highlights, injections } as for defineTreesitLanguage). Resolves to { language, query,
+ * injections }; rejects if the grammar doesn't load or a query doesn't compile.
+ */
+export async function compileTreesitLanguage({ wasm, highlights = [], injections = [] }) {
+  await initRuntime();
+  const language = await Language.load(await readBytes(wasm));
+  const compile = async (srcs) => {
+    const sources = await Promise.all([].concat(srcs).map(readQuery));
+    return sources.length ? new Query(language, sources.join('\n')) : null;
+  };
+  const results = await Promise.allSettled([compile(highlights), compile(injections)]);
+  const failed = results.find((r) => r.status === 'rejected');
+  if (failed) {
+    // Free what did compile (it lives in the WebAssembly heap).
+    for (const r of results) if (r.status === 'fulfilled') r.value?.delete();
+    language.delete?.();
+    throw failed.reason;
+  }
+  return { language, query: results[0].value, injections: results[1].value };
 }
 
 const LANGUAGE_ALIASES = {
@@ -132,6 +156,9 @@ const LANGUAGE_ALIASES = {
   ts: 'typescript', py: 'python', python3: 'python', rs: 'rust', golang: 'go',
   sh: 'bash', shell: 'bash', zsh: 'bash', console: 'bash', 'c++': 'cpp', cc: 'cpp', h: 'c',
   yml: 'yaml', jsonc: 'json', md: 'markdown',
+  // Grammars that can be installed (src/syntax/grammars.js).
+  'c#': 'c_sharp', csharp: 'c_sharp', cs: 'c_sharp', rb: 'ruby', kt: 'kotlin', kts: 'kotlin',
+  hs: 'haskell', ex: 'elixir', exs: 'elixir', jl: 'julia', makefile: 'make', mk: 'make', ml: 'ocaml',
 };
 
 /** A registered language's name from a name or alias as written ("JS", "py", ...), or null. */
