@@ -7,7 +7,10 @@ license = "MIT"
 
 [lib]
 name = "polymer_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop only: main.rs links the rlib. (Tauri's template also builds a staticlib and a
+# cdylib, which only iOS and Android builds use; the cdylib made the MSVC linker print
+# "Creating library ... .dll.lib", a warning on every build. Add them back for mobile.)
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
