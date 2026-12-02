@@ -431,6 +431,40 @@ body.helm-active #echo { display: none; }
 .lsp-highlight-write { background: color-mix(in srgb, var(--match) 22%, transparent); }
 .completion-doc.lsp-hover { max-width: min(90ch, 70vw); color: var(--fg); }
 
+/* ---- debugging (src/dap) ---- */
+
+/* The gutter's sign column (sign-column), left of the line numbers. */
+.gutter-sign {
+  position: absolute;
+  left: 1px;
+  width: 2ch;
+  text-align: center;
+  cursor: default;
+}
+.dap-sign-breakpoint { color: var(--error); }
+.dap-sign-conditional { color: color-mix(in srgb, var(--error) 70%, var(--yellow)); }
+.dap-sign-log { color: var(--accent); }
+.dap-sign-disabled { color: var(--fg-dim); }
+.dap-sign-unverified { opacity: 0.5; }
+.dap-sign-current { color: var(--yellow); }
+.dap-sign-frame { color: var(--fg-muted); }
+.line.dap-current-line, .line.dap-current-line .gutter { background: color-mix(in srgb, var(--yellow) 16%, var(--bg)); }
+.line.dap-frame-line, .line.dap-frame-line .gutter { background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
+
+.dap-ui-heading { color: var(--accent-2); font-weight: bold; }
+.dap-ui-dim { color: var(--fg-dim); }
+.dap-ui-paused { color: var(--yellow); }
+.dap-ui-selected { color: var(--accent); font-weight: bold; }
+.dap-ui-scope { color: var(--accent); }
+.dap-ui-name { color: var(--fg); }
+.dap-ui-value { color: var(--green); }
+
+.dap-repl-prompt { color: var(--accent); font-weight: bold; }
+.dap-repl-input { color: var(--accent); }
+.dap-repl-dim { color: var(--fg-dim); }
+.dap-repl-stderr { color: var(--error); }
+.dap-repl-important { color: var(--yellow); font-weight: bold; }
+
 /* ---- vim ---- */
 
 .region { background: var(--region); }

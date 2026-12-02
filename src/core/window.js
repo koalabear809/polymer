@@ -9,7 +9,7 @@ import { majorModeInfo, minorModeInfo } from './modes.js';
 import { runHooks, getVarOr, defvar } from './registry.js';
 import { PolymerError } from './errors.js';
 import { Marker } from './marker.js';
-import { createView, renderView, measureView, viewScrollInfo, offsetFromEvent, viewMetrics, visibleLineCount } from './view.js';
+import { createView, renderView, measureView, viewScrollInfo, offsetFromEvent, viewMetrics, visibleLineCount, eventInSignColumn } from './view.js';
 import { focusInput } from './focus.js';
 
 defvar('mode-line-format', null, {
@@ -451,6 +451,14 @@ function onWindowMouseDown(w, e) {
   const r = body.getBoundingClientRect();
   const onScrollbar = e.clientX - r.left > body.clientWidth || e.clientY - r.top > body.clientHeight;
   if (selected !== w) selectWindow(w);
+  // A click in the gutter's sign column (toggles a breakpoint, say) doesn't move point.
+  if (inBody && !onScrollbar && eventInSignColumn(w, e)) {
+    e.preventDefault();
+    runHooks('mouse-sign-column-click-hook', w, w.buffer.lineAt(offsetFromEvent(w, e)), e);
+    scheduleRedisplay();
+    focusInput();
+    return;
+  }
   if (inBody && !onScrollbar) {
     e.preventDefault();
     const off = offsetFromEvent(w, e);

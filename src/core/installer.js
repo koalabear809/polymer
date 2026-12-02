@@ -78,6 +78,9 @@ export async function platform() {
   return platformInfo;
 }
 
+/** The platform if it's known yet (platform() has resolved), else null. */
+export const platformSync = () => platformInfo;
+
 /**
  * Programs that Windows ships (curl, tar) by full path, so a GNU tar earlier on PATH (Git's)
  * isn't picked up: it can't extract zip files.

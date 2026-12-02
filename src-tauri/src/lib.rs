@@ -1,6 +1,7 @@
 mod clipboard;
 mod fs;
 mod mcp;
+mod net;
 mod process;
 mod terminal;
 
@@ -63,6 +64,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(terminal::Terminals::default())
         .manage(process::Processes::default())
+        .manage(net::Connections::default())
         .plugin(tauri_plugin_process::init())
         .manage(mcp::McpServer::default())
         .manage(clipboard::ClipboardState::default())
@@ -90,6 +92,10 @@ pub fn run() {
             process::proc_write,
             process::proc_kill,
             process::proc_list,
+            net::tcp_connect,
+            net::tcp_write,
+            net::tcp_close,
+            net::tcp_close_tagged,
             terminal::term_spawn,
             terminal::term_write,
             terminal::term_resize,

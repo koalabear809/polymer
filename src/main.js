@@ -39,6 +39,8 @@ import './agent/index.js';
 import { killOrphanAgents } from './agent/agent.js';
 import './lsp/index.js';
 import { killOrphanLanguageServers } from './lsp/lsp.js';
+import './dap/index.js';
+import { killOrphanDebugSessions } from './dap/dap.js';
 import { startMcpServer } from './mcp/mcp.js';
 import { scheduleStartupUpdateCheck } from './updates/updates.js';
 
@@ -99,6 +101,7 @@ async function boot() {
   await step('files', () => initFiles());
   // Language servers from before a reload; before any file is visited (and starts new ones).
   await step('language servers', () => killOrphanLanguageServers());
+  await step('debug adapters', () => killOrphanDebugSessions()); // debug sessions don't survive a reload
   let config = null; // { noInit }, once the config directory is known
   await step('config', async () => { config = await initLoader(); });
   // Themes load before init.js so it can pick one with setq('theme', ...). With -q (or

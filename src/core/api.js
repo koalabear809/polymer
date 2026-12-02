@@ -32,6 +32,9 @@ import * as completion from '../completion/completion.js';
 import * as lsp from '../lsp/lsp.js';
 import * as lspServers from '../lsp/servers.js';
 import * as notes from '../notes/index.js';
+import * as dap from '../dap/dap.js';
+import * as dapAdapters from '../dap/adapters.js';
+import * as dapBreakpoints from '../dap/breakpoints.js';
 
 export const api = {
   // registry
@@ -210,6 +213,17 @@ export const api = {
   lspAttach: lsp.lspAttach,
   lspDetach: lsp.lspDetach,
   lspApplyWorkspaceEdit: lsp.applyWorkspaceEdit,
+
+  // debugging (DAP)
+  defineDebugAdapter: dapAdapters.defineDebugAdapter,
+  debugAdapters: dapAdapters.debugAdapters,
+  defineDebugTemplate: dap.defineDebugTemplate,
+  dapDebug: dap.startDebugging,
+  dapStartSession: dap.startDebugSession,
+  dapSessions: dap.debugSessions,
+  dapCurrentSession: dap.currentDebugSession,
+  dapSetBreakpoint: dapBreakpoints.setBreakpoint,
+  dapBreakpoints: dapBreakpoints.allBreakpoints,
 
   // notes
   notesDirectory: notes.notesDirectory,

@@ -33,6 +33,7 @@ redefinable JavaScript runtime.
 | Project search | Rust `ignore` + `grep` crates (ripgrep's libraries), streamed into helm. |
 | Agents | ACP client, hand-written JSON-RPC over stdio. Rust owns process lifetime. Claude Code via `claude-code-acp`. |
 | MCP | Server hosted in Rust on localhost, passed to agents in ACP `session/new`. Tool calls forwarded to the JS registry; commands opt in with `mcp: true`. |
+| Debugging | DAP client in JS (`src/dap`), adapters over stdio or TCP (Rust owns processes and sockets). Adapters installed on request, like language servers. |
 | Frontend framework | None. Plain DOM. |
 
 ## Architecture

@@ -268,7 +268,7 @@ addHook('kill-buffer-hook', function termKillSession(b) {
 // ---------------------------------------------------------------------------
 // Commands
 
-/** Start a terminal. Options: { command, args, cwd, name, otherWindow, display = true }. Returns the buffer. */
+/** Start a terminal. Options: { command, args, cwd, env, name, otherWindow, display = true }. Returns the buffer. */
 export async function openTerminal(opts = {}) {
   if (!isTauri) throw new PolymerError('user-error', 'Terminals need the app (not a plain browser)');
   const win = selectedWindow();
@@ -280,7 +280,9 @@ export async function openTerminal(opts = {}) {
   let id;
   const channel = createChannel((ev) => handleEvent(b, ev));
   try {
-    id = await invoke('term_spawn', { options: { command, args, cwd: cwd?.replace(/\/$/, '') || undefined, rows, cols }, channel });
+    // (Variables set to null are left out: the terminal can't unset inherited ones.)
+    const env = opts.env ? Object.fromEntries(Object.entries(opts.env).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [k, String(v)])) : undefined;
+    id = await invoke('term_spawn', { options: { command, args, cwd: cwd?.replace(/\/$/, '') || undefined, env, rows, cols }, channel });
   } catch (e) {
     const { killBuffer } = await import('../commands/builtins.js');
     killBuffer(b);

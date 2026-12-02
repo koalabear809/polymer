@@ -22,6 +22,7 @@ defvar('cursor-in-non-selected-windows', true, { doc: 'Show a hollow cursor in w
 defvar('truncate-lines', true, { doc: 'When false, long lines wrap at the window edge. When true (default), lines extend horizontally and require scrolling.' });
 defvar('visual-fill-column-mode', false, { local: true, doc: 'When true, wrapped text wraps at visual-fill-column-width instead of the window edge (easier to read in wide windows). Buffer-local; toggle with M-x visual-fill-column-mode, or turn it on everywhere with setDefault(\'visual-fill-column-mode\', true).' });
 defvar('visual-fill-column-width', 100, { doc: 'Column that wrapped text wraps at when visual-fill-column-mode is on.' });
+defvar('sign-column', false, { doc: 'Show a column for signs at the left of the gutter (breakpoints, the debugger\'s current line). Usually set buffer-locally by what puts signs there; decorators return { sign, signFace } to show one on a line.' });
 
 /** Columns soft-wrapped text in `buf` is limited to (0: the window width). */
 export function fillColumnLimit(buf) {
@@ -135,9 +136,25 @@ export function createView(win, onScroll) {
 
 const FRINGE = 8; // px of space before the text, like Emacs's fringe
 
-function gutterWidthChars(buf) {
+const SIGN_CHARS = 2;
+
+/** Characters for line numbers (0 when they're off). */
+function numberWidthChars(buf) {
   if (!getVarOr('display-line-numbers', 'relative', buf)) return 0;
   return Math.max(3, String(buf.lineCount).length) + 1;
+}
+
+const signWidthChars = (buf) => (getVarOr('sign-column', false, buf) ? SIGN_CHARS : 0);
+
+function gutterWidthChars(buf) {
+  return numberWidthChars(buf) + signWidthChars(buf);
+}
+
+/** Whether a mouse event is in the sign column of `win`'s gutter. */
+export function eventInSignColumn(win, e) {
+  if (!signWidthChars(win.buffer) || !e.target?.closest?.('.gutter')) return false;
+  const x = e.clientX - win.bodyEl.getBoundingClientRect().left;
+  return x >= 0 && x < SIGN_CHARS * viewMetrics().cw + 2;
 }
 
 /** Width of the gutter (line numbers + fringe) in px. */
@@ -160,6 +177,7 @@ function lineDecorations(buf, line, start, text) {
   const virtual = [];  // { at, text, face, before }
   const lineFaces = [];
   const images = [];    // { src, alt }: pictures shown below the line
+  let sign = null;      // { text, face, priority }: shown in the sign column
   const graphics = [];  // { svg, at }: drawings over the line's text (see renderLineText)
   for (const ov of overlaysIn(buf, start, end)) {
     const p = ov.props;
@@ -180,8 +198,12 @@ function lineDecorations(buf, line, start, text) {
     try {
       for (const x of d(buf, line, start, text) ?? []) {
         // { lineFace } styles the whole line (full width), like an overlay's lineFace.
-        if (x.lineFace) lineFaces.push(x.lineFace);
-        else if (x.image) images.push(x.image);
+        if (x.sign !== undefined || x.lineFace) {
+          // { sign: '●', signFace, priority }: a mark in the gutter's sign column (the one
+          // with the highest priority wins). It can come with a lineFace.
+          if (x.sign !== undefined && (!sign || (x.priority ?? 0) >= sign.priority)) sign = { text: String(x.sign), face: x.signFace ?? '', priority: x.priority ?? 0 };
+          if (x.lineFace) lineFaces.push(x.lineFace);
+        } else if (x.image) images.push(x.image);
         // { svg: '<svg ...>', at }: a drawing laid over the text from column `at` (default 0),
         // e.g. a commit graph over blank columns. It takes no space and can't hold the cursor.
         else if (x.svg !== undefined) graphics.push({ svg: x.svg, at: x.at ?? 0 });
@@ -193,7 +215,7 @@ function lineDecorations(buf, line, start, text) {
       console.error('decorator failed:', e);
     }
   }
-  return { decos, virtual, lineFaces, images, graphics };
+  return { decos, virtual, lineFaces, images, graphics, sign };
 }
 
 function virtualSpan(v) {
@@ -260,17 +282,17 @@ function renderLineText(text, decos, virtual, graphics = []) {
 /** Everything a rendered line shows (text, decorations, gutter), without building it. */
 function lineData(buf, line, opts) {
   const text = buf.lineText(line);
-  const { decos, virtual, lineFaces, images, graphics } = lineDecorations(buf, line, buf.lineStart(line), text);
-  return { line, text, decos, virtual, lineFaces, images, graphics, ...lineChrome(line, opts) };
+  const { decos, virtual, lineFaces, images, graphics, sign } = lineDecorations(buf, line, buf.lineStart(line), text);
+  return { line, text, decos, virtual, lineFaces, images, graphics, sign: opts.signChars ? sign : null, ...lineChrome(line, opts) };
 }
 
 /** The parts of a line that depend on where the cursor is (see patchLine). */
-function lineChrome(line, { gutterChars, gutterPx, numbers, pointLine, hl }) {
+function lineChrome(line, { numberChars, gutterPx, numbers, pointLine, hl }) {
   let gutter = '';
-  if (gutterChars) {
+  if (numberChars) {
     let n = line + 1;
     if (numbers === 'relative' && line !== pointLine) n = Math.abs(line - pointLine);
-    gutter = String(n).padStart(gutterChars - 1);
+    gutter = String(n).padStart(numberChars - 1);
   }
   const current = line === pointLine;
   return { gutter, gutterPx, current, hlLine: !!(hl && current) };
@@ -282,14 +304,19 @@ function lineChrome(line, { gutterChars, gutterPx, numbers, pointLine, hl }) {
  * part of it: patchLine updates those in place, so moving the cursor rebuilds nothing.
  */
 const lineSignature = (d) => JSON.stringify([
-  d.text, d.decos, d.virtual, d.lineFaces, d.images.map((im) => im.src), d.graphics,
+  d.text, d.decos, d.virtual, d.lineFaces, d.images.map((im) => im.src), d.graphics, d.sign && [d.sign.text, d.sign.face],
   d.images.length ? [d.line, d.gutterPx] : null, // the image block's indent and cache keys use them
 ]);
 
 /** Update the parts of a line element that follow the cursor: line number and highlight. */
 function patchLine(el, d) {
   const g = el.firstChild;
-  if (el.pmGutter !== d.gutter) { g.textContent = d.gutter; el.pmGutter = d.gutter; }
+  if (el.pmGutter !== d.gutter) {
+    // (With a sign, only the number's text node changes.)
+    if (el.pmNumber) el.pmNumber.data = d.gutter;
+    else g.textContent = d.gutter;
+    el.pmGutter = d.gutter;
+  }
   if (el.pmGutterPx !== d.gutterPx) { g.style.width = `${d.gutterPx}px`; el.pmGutterPx = d.gutterPx; }
   if (el.pmCurrent !== d.current) { g.classList.toggle('current', d.current); el.pmCurrent = d.current; }
   if (el.pmHl !== d.hlLine) { el.classList.toggle('hl-line', d.hlLine); el.pmHl = d.hlLine; }
@@ -302,6 +329,13 @@ function buildLine(d, win, wrapped) {
   for (const f of d.lineFaces) el.classList.add(...f.split(/\s+/).filter(Boolean));
   const g = document.createElement('span');
   g.className = 'gutter';
+  if (d.sign) {
+    const s = document.createElement('span');
+    s.className = `gutter-sign ${d.sign.face}`.trim();
+    s.textContent = d.sign.text;
+    el.pmNumber = document.createTextNode('');
+    g.append(s, el.pmNumber);
+  }
   el.appendChild(g);
   el.appendChild(renderLineText(d.text, d.decos, d.virtual, d.graphics));
   if (wrapped && d.images.length) {
@@ -699,6 +733,8 @@ export function renderView(win, selected, point) {
   const tabWidth = getVarOr('tab-width', 4, buf);
   const numbers = getVarOr('display-line-numbers', 'relative', buf);
   const gutterChars = gutterWidthChars(buf);
+  const numberChars = numberWidthChars(buf);
+  const signChars = signWidthChars(buf);
   const gutterPx = gutterPixels(buf);
   const wrapped = !getVarOr('truncate-lines', true, buf);
   const userScrolled = win.userScrolled;
@@ -799,9 +835,9 @@ export function renderView(win, selected, point) {
 
   // What the lines show, and (separately) what depends on the cursor line: when only the
   // cursor moved to another line, the existing lines are patched and nothing is recomputed.
-  const key = `${epoch}|${buf.version}|${first}|${last}|${gutterChars}|${tabWidth}|${wrapped}`;
+  const key = `${epoch}|${buf.version}|${first}|${last}|${gutterChars}|${signChars}|${tabWidth}|${wrapped}`;
   const chromeKey = `${hl ? pos.line : -1}|${numbers === 'relative' ? pos.line : ''}|${gutterPx}`;
-  const opts = { win, gutterChars, gutterPx, numbers, pointLine: pos.line, hl, wrapped };
+  const opts = { win, gutterChars, numberChars, signChars, gutterPx, numbers, pointLine: pos.line, hl, wrapped };
   let patch = null; // run after the cursor is measured, which then needs no new layout
   if (key === win.renderKey && win.renderedBuffer === buf) {
     if (chromeKey !== win.chromeKey) {

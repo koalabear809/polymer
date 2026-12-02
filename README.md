@@ -182,10 +182,63 @@ sourcekit-lsp, terraform-ls, ...): `lsp-install-server` says how.
     command: 'my-language-server', args: ['--stdio'],
     rootMarkers: ['my.toml'],        // the project root: nearest directory with one (else git)
     settings: { my: { lint: true } }, // answers workspace/configuration
-    install: { npm: ['my-language-server'], bin: 'my-language-server' }, // see src/lsp/install.js
+    install: { npm: ['my-language-server'], bin: 'my-language-server' }, // see src/core/tool-install.js
     priority: 10,                     // beats the built-in ones for the same mode
   })
   setq('lsp-server-settings', { 'rust-analyzer': { 'rust-analyzer': { check: { command: 'clippy' } } } })
+  ```
+
+## Debugging (DAP)
+
+`SPC d d` (`M-x dap-debug`) starts debugging: pick a launch configuration from the project's
+`.vscode/launch.json`, your own templates, or the templates of the buffer's debug adapters
+("Python: current file", "Go: test package", "Node: attach (localhost:9229)", ...). Debug
+adapters are known for Python (`debugpy`), JavaScript/TypeScript (`js-debug`, VS Code's),
+Go (`delve`), C/C++/Rust/Zig/Swift (`codelldb`, `lldb-dap`, `gdb`), C#/F# (`netcoredbg`)
+and PHP (`php-debug`, with Xdebug). `M-x dap-describe-adapters` lists them with how each
+installs and whether it is.
+
+Like language servers, adapters that aren't installed can be installed by Polymer, into
+`~/.polymer/debug-adapters/<name>/` (`dap-adapters-directory`). Starting a debug session
+whose adapter is missing, or setting the first breakpoint in a file whose language has none,
+asks whether to install it (`dap-auto-install`: `'ask'`, `true` or `false`). `SPC d a i`
+(`M-x dap-install-adapter`) installs any, `SPC d a u` updates and `SPC d a x` removes one.
+Installs use pip (debugpy, in a virtualenv), `go install` (delve), or a release download
+from GitHub checked against its sha256 (js-debug, delve, CodeLLDB, netcoredbg, php-debug);
+js-debug and php-debug run with Node.js. lldb-dap comes with Xcode's command line tools on
+macOS, and gdb (14 or later) is installed by hand. Output goes to `*dap install*`.
+
+- Breakpoints: `F9` or `SPC d b b` toggles one on the line, or click the gutter's sign
+  column. `SPC d b c` makes it conditional, `SPC d b h` a hit count, `SPC d b l` a log
+  point (`{expr}` in the message is filled in), `SPC d b e` disables it; `SPC d b x`
+  chooses which exceptions stop. They move with edits and are kept between sessions.
+- While debugging: `F5` / `SPC d c` continue (with no session, `F5` starts the last one),
+  `F10` / `SPC d n` next, `F11` / `SPC d i` step in, `S-F11` / `SPC d o` step out, `F6` /
+  `SPC d p` pause, `S-F5` / `SPC d q` stop, `SPC d R` restart, `SPC d C` run to the cursor.
+  (The stepping keys apply only while a session runs; terminals keep their function keys.)
+- Where the program stopped is highlighted, with `▶` in the gutter. `SPC d k` / `SPC d j`
+  go up and down the stack, `SPC d f` and `SPC d t` choose a frame or thread.
+- The debug sidebar (`SPC d u`) shows threads, the call stack, variables (`TAB` opens one,
+  `E` sets its value), watches (`SPC d w` or `A` adds one) and breakpoints (`D` removes one).
+- `*dap-repl*` (`SPC d r`) has the program's output and a prompt: `RET` evaluates an
+  expression in the selected frame (with completion, if the adapter offers it). `SPC d v`
+  shows the value of the expression at point (or the selection), `SPC d e` asks for one.
+- Programs that want a terminal (`"console": "integratedTerminal"`) get a terminal buffer.
+- Options: `dap-auto-show-ui`, `dap-auto-show-repl`, `dap-focus-on-stop`, `dap-sign-column`,
+  `dap-debug-templates`, `dap-disabled-adapters`, `dap-request-timeout`.
+- launch.json's `${file}`, `${workspaceFolder}`, `${input:...}`, `${command:pickProcess}`
+  and the other common variables work, as do `osx`/`linux`/`windows` sections and
+  `debugServer` (connect to an adapter you started). `preLaunchTask` isn't run. Your own
+  configurations, and adapters:
+  ```js
+  defineDebugTemplate('Server', { type: 'debugpy', request: 'launch', module: 'myapp', args: ['--dev'], cwd: '${workspaceFolder}' })
+  defineDebugAdapter('my-dbg', {
+    modes: ['my-mode'], types: ['my'],          // launch configuration types it handles
+    command: 'my-debug-adapter', args: [],      // speaks DAP on stdin/stdout
+    // server: /listening on (\S+):(\d+)/,     // or: it listens on a port it prints
+    install: { github: 'me/my-dbg', asset: { any: /my-dbg\.tar\.gz$/ } },
+    templates: [{ name: 'My: current file', request: 'launch', program: '${file}' }],
+  })
   ```
 
 ## Markdown
@@ -447,6 +500,8 @@ src/                  frontend (plain JS, no bundler)
   persp/              perspectives
   git/                git interface
   agent/              ACP client and agent buffers
+  lsp/                language server client
+  dap/                debug adapter client (sessions, breakpoints, the debug sidebar)
   mcp/                the editor's MCP tools
   grammars/           bundled tree-sitter grammars and highlight queries
   vendor/             vendored third-party modules (web-tree-sitter)
