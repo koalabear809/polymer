@@ -32,8 +32,8 @@
 //
 // The returned promise resolves with the action's result, or rejects with Quit.
 
-import { pushContext, popContext, reportError } from '../command-loop.js';
-import { defcommand, defvar, getVarOr } from '../registry.js';
+import { pushContext, popContext, reportError, readReplayedLine } from '../command-loop.js';
+import { defcommand, defvar, getVarOr, runHooks } from '../registry.js';
 import { defineKey } from '../keymap.js';
 import { Quit, PolymerError } from '../errors.js';
 import { compileQuery, filterCandidates, canNarrow } from './match.js';
@@ -714,9 +714,13 @@ export function completingRead(prompt, collection, opts = {}) {
   });
 }
 
-/** Read a line of text. */
+/** Read a line of text. While keys are replayed (macros, :normal), it comes from them. */
 export function readString(prompt, opts = {}) {
-  return helm({ prompt, sources: [], initial: opts.initial, allowInput: true, history: opts.history, onInput: opts.onInput });
+  const replayed = readReplayedLine(opts.initial);
+  if (replayed) return replayed;
+  const done = (value) => runHooks('read-string-hook', value, opts.initial ?? '');
+  return helm({ prompt, sources: [], initial: opts.initial, allowInput: true, history: opts.history, onInput: opts.onInput })
+    .then((value) => { done(value); return value; }, (e) => { done(null); throw e; });
 }
 
 /** Ask a yes/no question. */

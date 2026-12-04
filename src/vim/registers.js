@@ -76,6 +76,12 @@ export function storeRegister(name, text, type, kind) {
   registers.set('"', value);
 }
 
+/** Set a register directly (macros), leaving the unnamed and numbered registers alone. */
+export function setRegister(name, value) {
+  if (name === '+' || name === '*') copyToClipboard(value.text);
+  registers.set(name, value);
+}
+
 /** Read a register. Resolves to { text, type } or null. */
 export async function getRegister(name = '"') {
   if (name === '+' || name === '*') {

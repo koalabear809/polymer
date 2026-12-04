@@ -17,7 +17,7 @@ import { visualColumn, columnForVisual, cellWidthAt } from '../core/width.js';
 import { PolymerError } from '../core/errors.js';
 import { echo } from '../core/echo.js';
 import { setStateParents } from '../core/keymap.js';
-import { executeKeys } from '../core/command-loop.js';
+import { executeKeys, executingMacro } from '../core/command-loop.js';
 import { scheduleRedisplay } from '../core/redisplay.js';
 import { setReadOnlyRegister } from './registers.js';
 
@@ -579,10 +579,11 @@ defcommand('vim-repeat', { doc: 'Repeat the last change (.). A count replaces th
 // Hooks
 
 // Undo: one boundary per normal-state command, none inside an insert session or while
-// an operator waits for its motion, so a whole change undoes as one step.
+// an operator waits for its motion, so a whole change undoes as one step. A macro's
+// commands share one step too.
 addHook('pre-command-hook', function vimUndoBoundary() {
   const b = cur();
-  if (!b) return;
+  if (!b || executingMacro()) return;
   if (b.state === 'insert' || b.state === 'replace' || b.state === 'operator') return;
   undoBoundary(b);
 });

@@ -7,7 +7,7 @@
 // The textarea follows the cursor so IME candidate windows appear in the right place,
 // and becomes visible while composing to show the pre-edit text.
 
-import { callInteractively, reportError } from './command-loop.js';
+import { callInteractively, reportError, noteUserInput } from './command-loop.js';
 import { currentBuffer } from './buffer.js';
 import { selectedWindow } from './window.js';
 import { setFocusTarget, focusInput } from './focus.js';
@@ -24,6 +24,11 @@ function canInsert() {
   if (helmActive()) return false;
   const b = currentBuffer();
   return !!b && (b.state === 'insert' || b.state === 'replace');
+}
+
+/** Text that came from the input element: what the user typed or pasted. */
+function typed(text) {
+  if (text && canInsert() && !currentBuffer().onTextInput) noteUserInput({ text });
 }
 
 async function insertInput(text, { paste = false } = {}) {
@@ -102,6 +107,7 @@ export function attachInput(el) {
     if (composing || e.isComposing) return;
     const text = ta.value;
     ta.value = '';
+    typed(text);
     insertInput(text);
   });
 
@@ -119,6 +125,7 @@ export function attachInput(el) {
     // Engines differ in whether an input event follows; take the committed text here.
     const text = e.data || ta.value;
     ta.value = '';
+    typed(text);
     insertInput(text);
   });
 
@@ -131,6 +138,7 @@ export function attachInput(el) {
       imageFromBlob(image).then(pasteImage).catch(reportError);
       return;
     }
+    typed(text?.replace(/\r\n?/g, '\n'));
     pasteText(text);
   });
 

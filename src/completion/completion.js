@@ -33,7 +33,7 @@ import { onRedisplay, scheduleRedisplay } from '../core/redisplay.js';
 import { viewMetrics, cursorClientRect } from '../core/view.js';
 import { helmActive } from '../core/helm/helm.js';
 import { matchLabel } from '../core/helm/match.js';
-import { reportError } from '../core/command-loop.js';
+import { reportError, replayingKeys } from '../core/command-loop.js';
 import { PolymerError } from '../core/errors.js';
 import { Marker } from '../core/marker.js';
 import { message } from '../core/echo.js';
@@ -411,7 +411,7 @@ addHook('post-command-hook', function completionPostCommand(name) {
     update().catch(reportError);
     if (session || name !== 'self-insert-command') return;
   }
-  if (name !== 'self-insert-command') return;
+  if (name !== 'self-insert-command' || replayingKeys()) return;
   const b = currentBuffer();
   if (!b || !autoEnabled(b)) return;
   const delay = getVarOr('completion-idle-delay', 100, b);

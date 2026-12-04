@@ -8,4 +8,5 @@ import './commands.js';
 import './comment.js';
 import './search.js';
 import './ex.js';
+import './macros.js';
 import './keys.js';

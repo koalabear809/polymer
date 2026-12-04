@@ -78,6 +78,13 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual', 'operator'] }, {
   'g c': 'vim-comment',
 });
 
+// Macros. q works in visual state too, so a recording can end there.
+defineKey({ keymaps: 'global', states: ['normal', 'visual'] }, { 'q': 'vim-record-macro' });
+defineKey({ keymaps: 'global', states: 'normal' }, {
+  '@': 'vim-execute-macro',
+  'Q': 'vim-replay-last-macro',
+});
+
 // ---------------------------------------------------------------------------
 // Text objects (operator-pending and visual)
 

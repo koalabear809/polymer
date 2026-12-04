@@ -515,12 +515,14 @@ src-tauri/            Rust backend (files, processes, terminals, MCP server)
   operators (`d c y > < g~ gu gU`) with counts and text objects
   (`iw aw iW aW i" a" i' a' i( a( i[ a[ i{ a{ i< a< ip ap`), `x X s S C D Y p P r ~ J gJ`,
   visual (`v V C-v`, block `I`/`A`), registers (`"a`, `"A`, `"0`-`"9`, `"_`, `"+`), `.` repeat,
-  `u`/`C-r` (a whole change undoes at once), marks (`m` `` ` `` `'`), `C-o`/`C-i`, `R`, `gi`, `gv`,
+  `u`/`C-r` (a whole change undoes at once), macros (`qa` … `q` records, `@a` / `3@a` plays,
+  `@@` again, `@:` last ex command, `Q` last recording, `qA` appends; a macro stops at the first
+  motion or command that fails, or on `C-g`, and undoes as one change), marks (`m` `` ` `` `'`), `C-o`/`C-i`, `R`, `gi`, `gv`,
   `zz zt zb`, `C-d C-u C-f C-b C-e C-y`
 - Comments: `Cmd-/` (`C-/` on Windows and Linux) comments or uncomments the selected lines
   or the current line; `gc` is the vim operator (`gcc`, `gcip`, `3gcc`)
 - Search: `/` `?` (incremental), `n` `N` `*` `#`; `Esc` or `:noh` clears highlights
-- Ex: `:w :q :wq :x :qa :e file :sp :vs :b name :bd`, `:%s/a/b/g`, `:g/pat/d`, `:%norm A;`,
+- Ex: `:w :q :wq :x :qa :e file :sp :vs :b name :bd`, `:%s/a/b/g`, `:g/pat/d`, `:%norm A;`, `:%norm @a`,
   `:sort`, `:set ts=2 rnu`, `:reg`, `:marks`, `:js 1 + 2`, `:mode rust`
 - `SPC f f` opens **dired** on the current file's directory (cursor on the file); opening any
   directory does too. It's plain text, so all vim motions and `/` search work. `RET` opens

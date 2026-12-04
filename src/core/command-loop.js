@@ -23,7 +23,10 @@ let pending = [];
 let whichKeyTimer = null;
 let capture = null; // active readKeySequence: { resolve, reject, prompt }
 let charCapture = null; // active readChar: { resolve, reject }
-let replayQueue = null; // keys being replayed by executeKeys (readChar takes from here)
+let replayQueue = null; // KeyQueue being replayed by executeKeys (readChar and prompts take from it)
+let macroDepth = 0;
+let yielding = false; // a long replay is letting events through, to see C-g
+let interrupted = false;
 let thisCommandKeys = [];
 const contextStack = [];
 
@@ -123,6 +126,12 @@ let held = null; // { key, block }
 export function handleKeyEvent(e) {
   const key = keyFromEvent(e);
   if (!key) return;
+  // Keys typed while a long replay runs don't mix into it; C-g stops it.
+  if (yielding) {
+    consume(e);
+    if (key === 'C-g') interrupted = true;
+    return;
+  }
   if (e.repeat) {
     if (held?.key === key && held.block) { consume(e); return; }
   } else {
@@ -145,6 +154,7 @@ export function processKey(key, e = null) {
 
   if (charCapture) {
     consume(e);
+    if (e) noteUserInput(key);
     const c = charCapture;
     charCapture = null;
     if (key === 'C-g' || key === 'ESC') c.reject(new Quit());
@@ -155,6 +165,9 @@ export function processKey(key, e = null) {
   const ctx = activeContext();
   const keys = [...pending, key];
   const res = lookupKey(ctx.keymaps, ctx.state, keys);
+  // Completion commands depend on the popup; what they insert is reported separately
+  // (completion-after-insert-hook).
+  if (e && !capture && (res || pending.length) && !String(res?.cmd ?? '').startsWith('completion-')) noteUserInput(key);
 
   // C-g or ESC after a prefix cancels it, unless the sequence is bound (e.g. C-\ ESC).
   if (pending.length && (key === 'C-g' || key === 'ESC') && !res) {
@@ -211,22 +224,102 @@ export function processKey(key, e = null) {
 }
 
 /**
- * Run keys as if typed. Items are key strings ("d", "w", "C-w", "RET") or { text }
- * for inserted text. Commands that read a character (f, t, r, m, ...) take it from the
- * remaining keys.
+ * Report a key (or { text }) the user typed into a buffer, for keyboard macros. Keys
+ * typed into prompts aren't reported: the line read is (read-string-hook).
  */
-export async function executeKeys(items) {
+export function noteUserInput(item) {
+  if (!contextStack.length) runHooks('user-input-hook', item);
+}
+
+/**
+ * Keys waiting to be replayed. A stack of { keys, i, times } frames: keys fed in during a
+ * replay (a macro running a macro) come before the rest, and a macro that calls itself
+ * last doesn't grow the stack.
+ */
+class KeyQueue {
+  constructor() { this.frames = []; this.failed = false; }
+  trim() {
+    for (let f = this.frames.at(-1); f && f.i >= f.keys.length; f = this.frames.at(-1)) {
+      if (--f.times > 0) f.i = 0;
+      else this.frames.pop();
+    }
+  }
+  get empty() { this.trim(); return !this.frames.length; }
+  shift() {
+    if (this.empty) return undefined;
+    const f = this.frames.at(-1);
+    return f.keys[f.i++];
+  }
+  feed(keys, times = 1) {
+    this.trim();
+    if (keys.length && times > 0) this.frames.push({ keys: [...keys], i: 0, times });
+  }
+}
+
+/**
+ * Run keys as if typed. Items are key strings ("d", "w", "C-w", "RET") or { text }
+ * for inserted text. Commands that read a character (f, t, r, m, ...) or a line (/, :)
+ * take it from the remaining keys. A command that fails drops the rest, and C-g stops a
+ * long run. Resolves to false if a command failed.
+ * opts: { times: repetitions, macro: true while a keyboard macro runs }
+ */
+export async function executeKeys(items, { times = 1, macro = false } = {}) {
   const outer = replayQueue;
-  replayQueue = [...items];
+  const queue = new KeyQueue();
+  queue.feed(items, times);
+  replayQueue = queue;
+  if (macro) macroDepth++;
+  let since = Date.now();
   try {
-    while (replayQueue.length) {
-      const item = replayQueue.shift();
+    while (!queue.failed && !queue.empty) {
+      if (Date.now() - since > 50) {
+        yielding = true;
+        await new Promise((r) => setTimeout(r, 1));
+        yielding = false;
+        since = Date.now();
+      }
+      if (interrupted) throw new Quit();
+      const item = queue.shift();
       if (typeof item === 'string') await processKey(item, null);
       else if (item?.text !== undefined) await callInteractively('self-insert-command', { args: [item.text] });
     }
+    if (interrupted) throw new Quit();
+    return !queue.failed;
   } finally {
     replayQueue = outer;
+    if (macro) macroDepth--;
+    if (!outer) interrupted = false;
   }
+}
+
+/** During a replay, put keys ahead of the remaining ones. False if nothing is replaying. */
+export function feedKeys(items, times = 1) {
+  if (!replayQueue) return false;
+  replayQueue.feed(items, times);
+  return true;
+}
+
+export const replayingKeys = () => replayQueue !== null;
+export const executingMacro = () => macroDepth > 0;
+
+/**
+ * During a replay with keys left, take a line of input from them (what a prompt would
+ * have read), starting from `initial`. Returns null when the user should be asked.
+ */
+export function readReplayedLine(initial = '') {
+  if (!replayQueue || replayQueue.empty) return null;
+  let line = initial;
+  while (!replayQueue.empty) {
+    const item = replayQueue.shift();
+    if (typeof item !== 'string') line += item.text;
+    else if (item === 'RET') break;
+    else if (item === 'ESC' || item === 'C-g') return Promise.reject(new Quit());
+    else if (item === 'DEL' || item === 'C-h') line = line.slice(0, -1);
+    else if (item === 'C-u') line = '';
+    else if (item === 'C-w') line = line.replace(/(\w+|[^\w\s]+)?\s*$/, '');
+    else if (isPrintableKey(item) || item === 'TAB') line += keyText(item);
+  }
+  return Promise.resolve(line);
 }
 
 /** Parse "dw", "ciwfoo<esc>", "<C-w>" into keys for executeKeys. */
@@ -254,9 +347,10 @@ export function parseKeyString(str) {
  * C-g or ESC rejects with Quit. During replay the key comes from the replayed keys.
  */
 export function readChar(prompt) {
-  if (replayQueue?.length) {
+  if (replayQueue && !replayQueue.empty) {
     const k = replayQueue.shift();
     const key = typeof k === 'string' ? k : k.text;
+    if (key === 'C-g' || key === 'ESC') return Promise.reject(new Quit());
     runHooks('read-char-hook', key);
     return Promise.resolve(key);
   }
@@ -288,6 +382,8 @@ async function runCommand(cmd, keys, args) {
       await callInteractively(cmd, { keys, args });
     }
   } catch (err) {
+    // A failure ends a replay; quitting a prompt (a recorded ESC) doesn't.
+    if (replayQueue && !isQuit(err)) replayQueue.failed = true;
     reportError(err);
   } finally {
     // Like Emacs, redisplay after every command: a command may only have moved point,

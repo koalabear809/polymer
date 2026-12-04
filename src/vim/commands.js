@@ -1,7 +1,7 @@
 // Vim operators and normal/visual/insert state commands.
 
 import { defcommand, getVarOr, call } from '../core/registry.js';
-import { readChar, keyText, thisCommandKeysString } from '../core/command-loop.js';
+import { readChar, keyText, thisCommandKeysString, executingMacro } from '../core/command-loop.js';
 import { undo, redo, undoBoundary } from '../core/undo.js';
 import { selectedWindow, setWindowBuffer, scrollWindow } from '../core/window.js';
 import { viewMetrics, visibleLineCount } from '../core/view.js';
@@ -463,7 +463,7 @@ defcommand('vim-normal-state', { doc: 'Return to normal state (Esc).' }, () => {
   if (b.state === 'insert' || b.state === 'replace') {
     finishInsert(b);
     setState(b, 'normal');
-    undoBoundary(b);
+    if (!executingMacro()) undoBoundary(b);
     const { col } = b.posAt(b.point.pos);
     if (col > 0 && getVarOr('vim-move-cursor-back', true, b)) b.goto(b.point.pos - 1);
     return;
