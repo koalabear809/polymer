@@ -706,6 +706,12 @@ body.helm-active #echo { display: none; }
 .image-stage img { position: absolute; left: 50%; top: 50%; transform-origin: center; user-select: none; }
 .image-error { margin: auto; padding: 24px; color: var(--error); }
 
+/* ---- web browser (src/browser) ---- */
+
+/* Behind the native page: seen while it loads, or is hidden or elsewhere. */
+.browser-placeholder { margin: auto; padding: 24px; color: var(--fg-dim); overflow-wrap: anywhere; min-width: 0; }
+.browser-placeholder.error { color: var(--error); }
+
 /* ---- sidebars (src/core/sidebar.js) ---- */
 
 /* Sidebar windows run the frame's full height, slightly set off from the editing area. */

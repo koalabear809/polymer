@@ -1,3 +1,6 @@
+mod browser;
+#[cfg(any(target_os = "macos", test))]
+mod browser_keys;
 mod clipboard;
 mod fs;
 #[cfg(target_os = "macos")]
@@ -54,10 +57,24 @@ fn quit_app(app: tauri::AppHandle) {
 
 /// Toggle the calling window's fullscreen state. Returns the new state.
 #[tauri::command]
-fn toggle_fullscreen(window: tauri::WebviewWindow) -> Result<bool, String> {
+fn toggle_fullscreen(window: tauri::Window) -> Result<bool, String> {
     let next = !window.is_fullscreen().map_err(|e| e.to_string())?;
     window.set_fullscreen(next).map_err(|e| e.to_string())?;
     Ok(next)
+}
+
+type InvokeHandler = Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync>;
+
+/// Only the editor's own webview may call commands. The built-in browser's webviews show
+/// arbitrary pages, which must never get at files or processes, wherever they navigate.
+fn editor_only(handler: InvokeHandler) -> InvokeHandler {
+    Box::new(move |invoke| {
+        if invoke.message.webview_ref().label() != "main" {
+            invoke.resolver.reject("Commands are only available to the editor");
+            return true;
+        }
+        handler(invoke)
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -72,7 +89,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(mcp::McpServer::default())
         .manage(clipboard::ClipboardState::default())
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(editor_only(Box::new(tauri::generate_handler![
             app_info,
             quit_app,
             toggle_fullscreen,
@@ -108,7 +125,19 @@ pub fn run() {
             terminal::term_kill,
             terminal::term_list,
             terminal::term_attach,
-        ])
+            browser::browser_supported,
+            browser::browser_open,
+            browser::browser_place,
+            browser::browser_navigate,
+            browser::browser_url,
+            browser::browser_reload,
+            browser::browser_eval,
+            browser::browser_zoom,
+            browser::browser_focus,
+            browser::browser_devtools,
+            browser::browser_close,
+            browser::browser_close_all,
+        ])))
         .setup(|app| {
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;

@@ -31,6 +31,7 @@ import './vim/index.js';
 import './syntax/index.js';
 import { initInstalledGrammars } from './syntax/grammars.js';
 import './markdown/viewer.js';
+import { closeOrphanBrowsers } from './browser/browser.js';
 import { reattachTerminals } from './terminal/term.js';
 import { restoreChosenTheme, initThemeDirectory, loadThemes, themesReady } from './themes/themes.js';
 import { initPerspectives } from './persp/persp.js';
@@ -124,6 +125,7 @@ async function boot() {
     restoreChosenTheme();
     startStateSaving();
   });
+  await step('browser', () => closeOrphanBrowsers()); // web pages outlive a reload
   await step('agents', () => killOrphanAgents()); // agent sessions don't survive a reload
   await step('MCP server', () => startMcpServer());
   // Shells keep running in the backend across reloads (SPC q r); pick them back up.

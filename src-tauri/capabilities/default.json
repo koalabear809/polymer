@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the main window",
-  "windows": [
+  "description": "Permissions for the editor webview (not the built-in browser's)",
+  "webviews": [
     "main"
   ],
   "permissions": [

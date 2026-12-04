@@ -28,7 +28,8 @@ import { completingRead } from '../core/helm/helm.js';
 import { message } from '../core/echo.js';
 import { writeClipboardText, isMac } from '../core/clipboard.js';
 import { PolymerError } from '../core/errors.js';
-import { invoke, isTauri, appInfo } from '../core/host.js';
+import { invoke, isTauri } from '../core/host.js';
+import { openExternal } from '../core/open-external.js';
 import { scheduleRedisplay } from '../core/redisplay.js';
 import { dirname, expandFileName, asDirectory, findFileNoselect } from '../core/files.js';
 import { highlightSnippet } from '../syntax/treesit.js';
@@ -520,17 +521,6 @@ defcommand('markdown-view-text-reset', { doc: 'Reset the viewer\'s text size (0)
 
 // ---------------------------------------------------------------------------
 // Links
-
-/** Open a web or mail link in the system's browser / mail program. */
-async function openExternal(url) {
-  if (!/^(https?|mailto):/i.test(url)) throw userError(`Not opening ${url}`);
-  if (!isTauri) { message('%s', url); return; }
-  const { platform } = await appInfo();
-  const [program, args] = platform === 'windows' ? ['rundll32', ['url.dll,FileProtocolHandler', url]]
-    : platform === 'macos' ? ['open', [url]] : ['xdg-open', [url]];
-  await invoke('run_process', { options: { program, args } });
-  message('Opened %s', url);
-}
 
 /** Follow a link from viewer `b` shown in `win`. */
 async function followLink(win, b, href) {

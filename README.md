@@ -260,6 +260,38 @@ follows it (or click it: web links open in your browser, Markdown files in the v
 Raw HTML in documents is filtered (no scripts, styles, frames or forms), and remote images
 are shown as links (the app only loads local images).
 
+## Web browser
+
+`SPC o w` (`browse`) opens a web page in a window: a URL, a local port (`3000`), or words to
+search for. `SPC o p` (`browser-preview`) shows your app's development server beside the
+code (again to reload it).
+
+In a browser buffer: `o` go to a URL, `O` in a new buffer, `r` reload, `H`/`L`
+back/forward, `j`/`k`, `C-d`/`C-u`, `gg`/`G` scroll, `i` to give the page the whole
+keyboard, `ESC` to come back (twice quickly if the page uses `ESC` itself), `y` copy the
+URL, `x` open in the system browser, `+`/`-`/`0` zoom, `q` quit. Options: `browser-preview-url`,
+`browser-search-url`, `browser-scroll-step`. For one project's server:
+
+```js
+setq('browser-preview-url', 'http://localhost:5173');
+```
+
+On macOS your keybindings keep working after clicking in a page. While a text field there
+has the focus you type into it, `ESC` leaves, and `C-` and `Cmd` chords still reach the
+editor (except `Cmd-C`/`X`/`V`/`A`/`Z`). On Windows a clicked page keeps the keyboard
+until `ESC`.
+
+Each page is a native webview (WebKit on macOS, WebView2 on Windows) laid over its window,
+so any site loads, including ones that refuse to be framed. Pages can't call Polymer's
+backend. Limits:
+
+- macOS and Windows only. On Linux, URLs open in the system browser.
+- The page is hidden while which-key or a completion popup would overlap it.
+- One buffer has one page: if two windows show it, the selected one gets it.
+- Links that ask for a new window open in the same one, so sign-in popups may not work.
+- No downloads, tabs or `file:` URLs. The web inspector (`M-x browser-devtools`) is only in
+  debug builds.
+
 ## Terminals
 
 `SPC o t` opens a terminal (your login shell, in the buffer's directory); `SPC o T` in
