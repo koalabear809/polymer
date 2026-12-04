@@ -10,7 +10,7 @@ import { runHooks, getVarOr, defvar } from './registry.js';
 import { PolymerError } from './errors.js';
 import { Marker } from './marker.js';
 import { createView, renderView, measureView, viewScrollInfo, offsetFromEvent, viewMetrics, visibleLineCount, eventInSignColumn } from './view.js';
-import { focusInput } from './focus.js';
+import { focusInput, setSelectingText } from './focus.js';
 
 defvar('mode-line-format', null, {
   doc: 'Function (window, buffer) => string for the mode line, or null for the default.',
@@ -451,6 +451,18 @@ function onWindowMouseDown(w, e) {
   const r = body.getBoundingClientRect();
   const onScrollbar = e.clientX - r.left > body.clientWidth || e.clientY - r.top > body.clientHeight;
   if (selected !== w) selectWindow(w);
+  // Views that select their text natively (the Markdown viewer) handle the mouse
+  // themselves: no point to move, and the browser's own selection must start.
+  if (inBody && !onScrollbar && w.buffer.customRenderer && w.buffer.selectableText) {
+    setSelectingText(true);
+    const up = () => {
+      document.removeEventListener('mouseup', up);
+      setSelectingText(false);
+      if (document.getSelection()?.isCollapsed !== false) focusInput(); // just a click
+    };
+    document.addEventListener('mouseup', up);
+    return;
+  }
   // A click in the gutter's sign column (toggles a breakpoint, say) doesn't move point.
   if (inBody && !onScrollbar && eventInSignColumn(w, e)) {
     e.preventDefault();

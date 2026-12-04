@@ -10,11 +10,11 @@
 import { callInteractively, reportError, noteUserInput } from './command-loop.js';
 import { currentBuffer } from './buffer.js';
 import { selectedWindow } from './window.js';
-import { setFocusTarget, focusInput } from './focus.js';
+import { setFocusTarget, focusInput, textSelectionActive } from './focus.js';
 import { onRedisplay } from './redisplay.js';
 import { helmActive } from './helm/helm.js';
 import { viewMetrics, cursorClientRect } from './view.js';
-import { defcommand } from './registry.js';
+import { defcommand, addHook } from './registry.js';
 import { readClipboardText, readClipboardImage, imageFromBlob } from './clipboard.js';
 
 let ta = null;
@@ -145,8 +145,14 @@ export function attachInput(el) {
   // Keep focus here unless something else (helm) deliberately takes it.
   ta.addEventListener('blur', () => {
     setTimeout(() => {
-      if (!helmActive() && document.activeElement === document.body) focusInput();
+      if (!helmActive() && document.activeElement === document.body && !textSelectionActive()) focusInput();
     }, 0);
+  });
+
+  // Text selected in a view kept focus away from here; once a command leaves that view
+  // (another window, another buffer in this one), focus comes back for typing.
+  addHook('post-command-hook', function inputRefocus() {
+    if (document.activeElement === document.body && !helmActive() && !currentBuffer()?.selectableText) focusInput();
   });
 
   onRedisplay(positionInput);

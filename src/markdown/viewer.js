@@ -8,7 +8,7 @@
 // In the viewer: j / k scroll, C-d / C-u half a page, C-f / C-b a page, g g / G top /
 // bottom, ] ] / [ [ next / previous heading, o jump to a heading, TAB / S-TAB select a
 // link and RET follows it (or click it), e edit the source here, + / - / 0 text size,
-// g r re-render, q quit.
+// g r re-render, q quit. Drag over text to select it; y (or Cmd-C) copies it.
 //
 // The viewer is a buffer of its own (*view: README.md*) tied to the source buffer: it
 // re-renders when the source changes, including unsaved edits, and goes away with it.
@@ -26,6 +26,7 @@ import { getBufferCreate, generateNewBufferName, currentBuffer } from '../core/b
 import { selectedWindow, setWindowBuffer, selectWindow, windowList, splitWindow, deleteWindow, switchToPrevBuffer } from '../core/window.js';
 import { completingRead } from '../core/helm/helm.js';
 import { message } from '../core/echo.js';
+import { writeClipboardText, isMac } from '../core/clipboard.js';
 import { PolymerError } from '../core/errors.js';
 import { invoke, isTauri, appInfo } from '../core/host.js';
 import { scheduleRedisplay } from '../core/redisplay.js';
@@ -248,6 +249,7 @@ function viewerFor(source) {
   };
   b.locals.set('default-directory', baseDirectory(b.mdView));
   b.customRenderer = renderViewer;
+  b.selectableText = true; // the mouse selects the rendered text (y copies it)
   b.modeLineInfo = () => {
     const v = b.mdView;
     const minutes = Math.max(1, Math.round(v.words / 230));
@@ -561,6 +563,7 @@ function onClick(win, e) {
   const a = e.target.closest?.('a');
   if (!a) return;
   e.preventDefault(); // never navigate the app's own page
+  if (document.getSelection()?.isCollapsed === false) return; // a drag that ended on the link
   const b = win.buffer;
   if (!b?.mdView) return;
   followLink(win, b, a.getAttribute('href')).catch((err) => message('%s', err.message ?? err));
@@ -652,7 +655,29 @@ defcommand('markdown-preview', { doc: 'Show (or hide) a live rendered preview of
   viewer.touch();
 });
 
+/** The text selected in the selected window's viewer, or ''. */
+function selectedViewerText() {
+  const { el } = requireViewer();
+  const s = document.getSelection();
+  if (!s || s.isCollapsed || !el.contains(s.anchorNode)) return '';
+  return s.toString();
+}
+
+defcommand('markdown-view-copy', { doc: 'Copy the text selected with the mouse in the Markdown viewer (y; Cmd-C on macOS).' }, async () => {
+  const text = selectedViewerText();
+  if (!text) throw userError('No text selected (drag over the text to select it)');
+  await writeClipboardText(text);
+  message('Copied %d character%s', text.length, text.length === 1 ? '' : 's');
+});
+
+defcommand('markdown-view-clear-selection', { doc: 'Clear the text selected in the Markdown viewer (Esc).' }, () => {
+  if (selectedViewerText()) document.getSelection().removeAllRanges();
+});
+
 defineKey({ keymaps: 'markdown-view-mode-map', states: 'normal' }, {
+  'y': 'markdown-view-copy',
+  'ESC': 'markdown-view-clear-selection',
+  ...(isMac ? {} : { 'C-S-c': 'markdown-view-copy' }),
   'j': 'markdown-view-scroll-down',
   'k': 'markdown-view-scroll-up',
   '<down>': 'markdown-view-scroll-down',
