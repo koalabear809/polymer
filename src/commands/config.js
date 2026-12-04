@@ -41,6 +41,15 @@ export function initTemplate(dir) {
 // setq('scroll-margin', 5)
 // setq('vim-want-Y-yank-to-eol', false)
 
+// Code buffers (each also toggles with a command: SPC t p, SPC t a, SPC t i)
+// setq('show-paren-mode', false)            // highlight the bracket matching the one at the cursor
+// setq('electric-pair-mode', false)         // typing ( [ { " ' inserts the closer too
+// setq('electric-indent-mode', false)       // indent new lines for the code around them
+// setq('indent-width', 2)                   // columns per level (null: the language's convention)
+// setq('indent-guess', false)               // don't take the width from each file's indentation
+// For one language only, set it in the mode's hook:
+// addHook('python-mode-hook', (b) => setLocal('electric-pair-mode', false, b))
+
 // ---------------------------------------------------------------------------
 // Keys (general.el style)
 //

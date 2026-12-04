@@ -18,6 +18,7 @@ import {
   markRepeatable, clampNormal,
 } from './core.js';
 import { prevWordStart } from './motions.js';
+import { codeBuffer, newLineIndent, indentWidth, reindentLines } from '../commands/electric.js';
 
 const tabWidth = (b) => getVarOr('tab-width', 4, b);
 const count = (dflt = 1) => prefix.count ?? dflt;
@@ -71,7 +72,7 @@ const toggleCase = (t) => [...t].map((c) => (c === c.toUpperCase() ? c.toLowerCa
 
 /** Shift lines s..e right (dir 1) or left (dir -1) by `times` shift widths. */
 export function shiftLines(b, s, e, dir, times = 1) {
-  const sw = getVarOr('vim-shift-width', 4, b);
+  const sw = getVarOr('vim-shift-width', null, b) ?? indentWidth(b);
   const tw = tabWidth(b);
   const tabs = getVarOr('indent-tabs-mode', false, b);
   for (let l = s; l <= e; l++) {
@@ -130,6 +131,15 @@ defoperator('vim-shift-left', { doc: 'Unindent lines (<).' }, (range, { buf, cou
   const [s, e] = linesOf(buf, range);
   shiftLines(buf, s, e, -1, visual ? n ?? 1 : 1);
   buf.goto(firstNonBlank(buf, s));
+});
+
+defoperator('vim-indent', { doc: 'Re-indent lines for the code around them (=, == for a line).' }, (range, { buf }) => {
+  const [s, e] = linesOf(buf, range);
+  if (!codeBuffer(buf)) throw userError(`No indentation rules for ${buf.mode}`);
+  if (!reindentLines(buf, s, e)) throw userError(`Indentation is part of the syntax in ${buf.mode}; = leaves it alone`);
+  buf.goto(firstNonBlank(buf, s));
+  const n = e - s + 1;
+  if (n > 2) message('%d lines indented', n);
 });
 
 defoperator('vim-invert-case', { doc: 'Toggle case (g~).' }, (range, { buf }) => mapRange(buf, range, toggleCase));
@@ -426,11 +436,21 @@ defcommand('vim-append-line', { doc: 'Insert at the end of the line (A).' }, () 
   enterInsert(b, { count: count() });
 });
 
+/** Indentation for a line opened at `at` (o, O): for the code around it, or like `like`. */
+function openLineIndent(b, at, like) {
+  if (!getVarOr('electric-indent-mode', true, b)) return '';
+  if (!codeBuffer(b)) return /^[ \t]*/.exec(b.lineText(like))[0];
+  const tw = tabWidth(b);
+  const cols = newLineIndent(b, at);
+  const tabs = getVarOr('indent-tabs-mode', false, b);
+  return tabs ? '\t'.repeat(Math.floor(cols / tw)) + ' '.repeat(cols % tw) : ' '.repeat(cols);
+}
+
 defcommand('vim-open-below', { doc: 'Open a line below and insert (o).' }, () => {
   const b = cur();
   b.checkWritable();
   const line = b.lineAt();
-  const indent = getVarOr('electric-indent-mode', true, b) ? /^[ \t]*/.exec(b.lineText(line))[0] : '';
+  const indent = openLineIndent(b, line + 1, line);
   b.goto(b.lineEnd(line));
   b.insert(`\n${indent}`);
   enterInsert(b, { count: count(), kind: 'o' });
@@ -440,7 +460,7 @@ defcommand('vim-open-above', { doc: 'Open a line above and insert (O).' }, () =>
   const b = cur();
   b.checkWritable();
   const line = b.lineAt();
-  const indent = getVarOr('electric-indent-mode', true, b) ? /^[ \t]*/.exec(b.lineText(line))[0] : '';
+  const indent = openLineIndent(b, line, line);
   const start = b.lineStart(line);
   b.insertText(start, `${indent}\n`);
   b.goto(start + indent.length);

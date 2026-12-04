@@ -483,7 +483,7 @@ defineExCommand('vglobal', 'v', (p) => globalCommand(p, true), 'Run an ex comman
 
 const OPTIONS = {
   tabstop: ['tab-width', 'number'], ts: ['tab-width', 'number'],
-  shiftwidth: ['vim-shift-width', 'number'], sw: ['vim-shift-width', 'number'],
+  shiftwidth: ['indent-width', 'number'], sw: ['indent-width', 'number'],
   scrolloff: ['scroll-margin', 'number'], so: ['scroll-margin', 'number'],
   expandtab: ['indent-tabs-mode', 'invert'], et: ['indent-tabs-mode', 'invert'],
   number: ['display-line-numbers', 'bool'], nu: ['display-line-numbers', 'bool'],

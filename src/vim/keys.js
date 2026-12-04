@@ -76,6 +76,7 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual', 'operator'] }, {
   'g u': 'vim-downcase',
   'g U': 'vim-upcase',
   'g c': 'vim-comment',
+  '=': 'vim-indent',
 });
 
 // Macros. q works in visual state too, so a recording can end there.

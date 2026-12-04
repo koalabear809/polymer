@@ -34,6 +34,7 @@ import { reportError } from '../core/command-loop.js';
 import { pushJump, visualRange } from '../vim/core.js';
 import { showHelp } from '../commands/help.js';
 import { openFile } from '../commands/files.js';
+import { indentWidth } from '../commands/electric.js';
 import { defineCompletionBackend } from '../completion/completion.js';
 import { LspClient } from './client.js';
 import { serversForBuffer, languageIdFor, defineLanguageServer, languageServers } from './servers.js';
@@ -965,7 +966,7 @@ defcommand('lsp-organize-imports', { doc: 'Sort and clean up the imports of this
 async function formatBuffer(b, { range = null, timeout } = {}) {
   const l = b.lsp;
   const options = {
-    tabSize: getVarOr('tab-width', 4, b),
+    tabSize: getVarOr('indent-tabs-mode', false, b) ? getVarOr('tab-width', 4, b) : indentWidth(b),
     insertSpaces: !getVarOr('indent-tabs-mode', false, b),
     trimTrailingWhitespace: true,
     insertFinalNewline: !!getVarOr('require-final-newline', true, b),

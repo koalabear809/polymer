@@ -472,6 +472,7 @@ body.helm-active #echo { display: none; }
 .line.region-line .region { background: transparent; }
 .search-match { background: var(--search); color: var(--fg); }
 .search-current { background: var(--match); color: var(--bg); }
+.show-paren-match { background: color-mix(in srgb, var(--match) 35%, transparent); font-weight: bold; }
 .cursor-underline { color: inherit; background: transparent; border-bottom: 3px solid var(--cyan); }
 .cursor-underline.state-replace { border-bottom-color: var(--error); }
 

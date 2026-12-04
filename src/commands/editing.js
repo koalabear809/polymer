@@ -9,9 +9,9 @@ import { undo, redo } from '../core/undo.js';
 import { visualColumn, columnForVisual } from '../core/width.js';
 import { message } from '../core/echo.js';
 import { PolymerError } from '../core/errors.js';
+import { electricSelfInsert, electricDeletePair, smartNewline, smartTab, indentWidth } from './electric.js';
 
 defvar('indent-tabs-mode', false, { doc: 'When true, indentation inserts tabs; otherwise spaces.' });
-defvar('electric-indent-mode', true, { doc: 'When true, newline copies the indentation of the current line.' });
 
 const cur = () => currentBuffer();
 const tabWidth = (b) => getVarOr('tab-width', 4, b);
@@ -33,12 +33,13 @@ defcommand('self-insert-command', { doc: 'Insert the typed text at point (overwr
     const n = Math.min([...text].length, end - b.point.pos);
     if (n > 0) b.deleteText(b.point.pos, b.point.pos + n);
   }
-  b.insert(text);
+  if (text.length !== 1 || !electricSelfInsert(b, text)) b.insert(text);
   runHooks('post-self-insert-hook', text);
 });
 
-defcommand('newline', { doc: 'Insert a newline, copying indentation when electric-indent-mode is on.' }, () => {
+defcommand('newline', { doc: 'Insert a newline, indenting the new line when electric-indent-mode is on.' }, () => {
   const b = cur();
+  if (smartNewline(b)) return;
   let indent = '';
   if (getVarOr('electric-indent-mode', true, b)) {
     const { text, col, start } = lineInfo(b);
@@ -59,12 +60,13 @@ defcommand('delete-backward-char', { doc: 'Delete the character before point (or
   const b = cur();
   const pt = b.point.pos;
   if (pt === 0) throw new PolymerError('beginning-of-buffer', 'Beginning of buffer');
+  if (n === 1 && electricDeletePair(b)) return;
   const { text, col } = lineInfo(b);
   let count = n;
   // In leading indentation made of spaces, delete back to the previous tab stop.
   if (n === 1 && col > 0 && /^ +$/.test(text.slice(0, col)) && !getVarOr('indent-tabs-mode', false, b)) {
-    const tw = tabWidth(b);
-    count = ((col - 1) % tw) + 1;
+    const w = indentWidth(b);
+    count = ((col - 1) % w) + 1;
   }
   b.deleteText(Math.max(0, pt - count), pt);
 });
@@ -76,13 +78,14 @@ defcommand('delete-char', { doc: 'Delete the character after point.' }, (n = 1) 
   b.deleteText(pt, Math.min(b.length, pt + n));
 });
 
-defcommand('indent-for-tab-command', { doc: 'Insert a tab, or spaces to the next tab stop.' }, () => {
+defcommand('indent-for-tab-command', { doc: 'In the indentation of a code line that belongs further right, indent it; otherwise insert a tab, or spaces to the next tab stop.' }, () => {
   const b = cur();
+  if (smartTab(b)) return;
   if (getVarOr('indent-tabs-mode', false, b)) return b.insert('\t');
   const { text, col } = lineInfo(b);
-  const tw = tabWidth(b);
-  const v = visualColumn(text, col, tw);
-  b.insert(' '.repeat(tw - (v % tw)));
+  const w = indentWidth(b);
+  const v = visualColumn(text, col, tabWidth(b));
+  b.insert(' '.repeat(w - (v % w)));
 });
 
 // ---------------------------------------------------------------------------

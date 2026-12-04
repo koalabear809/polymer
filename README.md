@@ -511,8 +511,18 @@ src-tauri/            Rust backend (files, processes, terminals, MCP server)
 ## Trying it out
 
 - `SPC` leader key; pause for which-key
+- Code buffers: the bracket matching the one at the cursor is highlighted (`show-paren-mode`);
+  typing `(` `[` `{` or a quote inserts its partner, typing the partner steps over it, and `DEL`
+  in an empty pair deletes both (`electric-pair-mode`). `RET` indents the new line for the code
+  above it (one level in after an open bracket, or a `:` in Python; back out after `return`),
+  `RET` between brackets puts the closer on its own line, a `}` typed at the start of a line
+  lines up with its opener, `TAB` in the indentation moves the line to its column, and `o`/`O`
+  indent the same way (`electric-indent-mode`). The indentation width (`indent-width`) follows
+  the language's convention, or the file's own indentation (`indent-guess`); `:set sw=2` sets it.
+  Toggle each with `SPC t p` (highlighting), `SPC t a` (auto-closing pairs) and `SPC t i`
+  (indentation), or set them in `init.js`: `setq('electric-pair-mode', false)`.
 - Vim: motions (`w b e ge W B E`, `f t F T ; ,`, `0 ^ $ g_`, `gg G`, `{ }`, `%`, `H M L`),
-  operators (`d c y > < g~ gu gU`) with counts and text objects
+  operators (`d c y > < = g~ gu gU`) with counts and text objects
   (`iw aw iW aW i" a" i' a' i( a( i[ a[ i{ a{ i< a< ip ap`), `x X s S C D Y p P r ~ J gJ`,
   visual (`v V C-v`, block `I`/`A`), registers (`"a`, `"A`, `"0`-`"9`, `"_`, `"+`), `.` repeat,
   `u`/`C-r` (a whole change undoes at once), macros (`qa` … `q` records, `@a` / `3@a` plays,

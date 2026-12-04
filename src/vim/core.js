@@ -21,7 +21,7 @@ import { executeKeys, executingMacro } from '../core/command-loop.js';
 import { scheduleRedisplay } from '../core/redisplay.js';
 import { setReadOnlyRegister } from './registers.js';
 
-defvar('vim-shift-width', 4, { doc: 'Columns shifted by > and <.' });
+defvar('vim-shift-width', null, { doc: 'Columns shifted by > and <. null: indent-width.' });
 defvar('vim-want-Y-yank-to-eol', true, { doc: 'When true, Y yanks to the end of the line (like y$) instead of the whole line.' });
 defvar('vim-move-cursor-back', true, { doc: 'When true, leaving insert state moves the cursor back one character.' });
 
