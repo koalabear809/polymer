@@ -75,6 +75,7 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual', 'operator'] }, {
   'g ~': 'vim-invert-case',
   'g u': 'vim-downcase',
   'g U': 'vim-upcase',
+  'g c': 'vim-comment',
 });
 
 // ---------------------------------------------------------------------------
@@ -219,6 +220,13 @@ defineKey({ keymaps: 'global', states: 'insert' }, {
 defineKey({ keymaps: 'global', states: 'replace' }, {
   'DEL': 'vim-replace-backspace',
   'RET': 'newline',
+});
+
+// ---------------------------------------------------------------------------
+// Commenting: Cmd-/ on macOS, Ctrl-/ elsewhere (gc is with the operators above).
+
+defineKey({ keymaps: 'global', states: ['normal', 'visual', 'insert'] }, {
+  [isMac ? 's-/' : 'C-/']: 'comment-line-or-region',
 });
 
 // ---------------------------------------------------------------------------

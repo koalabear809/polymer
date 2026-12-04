@@ -5,6 +5,7 @@ import './registers.js';
 import './motions.js';
 import './textobjects.js';
 import './commands.js';
+import './comment.js';
 import './search.js';
 import './ex.js';
 import './keys.js';

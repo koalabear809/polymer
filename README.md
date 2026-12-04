@@ -517,6 +517,8 @@ src-tauri/            Rust backend (files, processes, terminals, MCP server)
   visual (`v V C-v`, block `I`/`A`), registers (`"a`, `"A`, `"0`-`"9`, `"_`, `"+`), `.` repeat,
   `u`/`C-r` (a whole change undoes at once), marks (`m` `` ` `` `'`), `C-o`/`C-i`, `R`, `gi`, `gv`,
   `zz zt zb`, `C-d C-u C-f C-b C-e C-y`
+- Comments: `Cmd-/` (`C-/` on Windows and Linux) comments or uncomments the selected lines
+  or the current line; `gc` is the vim operator (`gcc`, `gcip`, `3gcc`)
 - Search: `/` `?` (incremental), `n` `N` `*` `#`; `Esc` or `:noh` clears highlights
 - Ex: `:w :q :wq :x :qa :e file :sp :vs :b name :bd`, `:%s/a/b/g`, `:g/pat/d`, `:%norm A;`,
   `:sort`, `:set ts=2 rnu`, `:reg`, `:marks`, `:js 1 + 2`, `:mode rust`

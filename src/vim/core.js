@@ -240,7 +240,8 @@ async function runOperator(name) {
     return op.fn(range, ctx);
   }
   if (b.state === 'operator' && pending) {
-    if (pending.op !== name) { cancelOperator(b); return; }
+    const { lineCommand } = operators.get(pending.op).opts;
+    if (name !== pending.op && name !== lineCommand) { cancelOperator(b); return; }
     return operatorLine(b);
   }
   pending = { op: name, count: prefix.count, register: prefix.register };
