@@ -1,5 +1,7 @@
 mod clipboard;
 mod fs;
+#[cfg(target_os = "macos")]
+mod macos;
 mod mcp;
 mod net;
 mod process;
@@ -61,6 +63,8 @@ fn toggle_fullscreen(window: tauri::WebviewWindow) -> Result<bool, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     process::adopt_login_shell_path();
+    #[cfg(target_os = "macos")]
+    macos::enable_key_repeat();
     tauri::Builder::default()
         .manage(terminal::Terminals::default())
         .manage(process::Processes::default())

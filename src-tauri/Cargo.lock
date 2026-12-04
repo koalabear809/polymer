@@ -2869,6 +2869,8 @@ dependencies = [
  "alacritty_terminal",
  "arboard",
  "getrandom 0.3.4",
+ "objc2",
+ "objc2-foundation",
  "png 0.17.16",
  "portable-pty",
  "serde",
