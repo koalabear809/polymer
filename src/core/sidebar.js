@@ -306,12 +306,15 @@ export async function refreshSidebar(id, { focus } = {}) {
   const b = sidebarBufferFor(s);
   const state = b.sidebar;
   const gen = ++state.generation;
-  const line = b.lineAt();
-  const keep = focus !== undefined ? focus : state.items[line]?.key;
   state.readColumns = undefined;
   const rendered = (await s.def.render(s, b)) ?? [];
   const renderedFor = state.readColumns; // the width render fitted its text to, if it asked
   if (gen !== state.generation || !b.live) return; // a newer refresh got there first
+  // Where the cursor is now: it may have moved while render ran. (An unselected sidebar's
+  // cursor is its window's.)
+  const win = windowOf(id);
+  const line = b.lineAt(win && win !== selectedWindow() ? win.point.pos : b.point.pos);
+  const keep = focus !== undefined ? focus : state.items[line]?.key;
   state.rendered = true;
   // What it was rendered for: if the width changed while render ran, the refit hook sees
   // the difference and renders again.
@@ -326,8 +329,7 @@ export async function refreshSidebar(id, { focus } = {}) {
   }
   const pos = b.offsetAt(target, items[target]?.col ?? 0);
   b.point.set(pos);
-  const w = windowOf(id);
-  if (w && w !== selectedWindow()) w.point.set(pos);
+  if (win && win !== selectedWindow()) win.point.set(pos);
   scheduleRedisplay();
 }
 
