@@ -2,8 +2,8 @@
 //
 // Live (insert state): the buffer shows the terminal screen, keys go to the program, and
 // the mouse wheel scrolls the terminal's history. Copy mode (normal state, C-\ C-n): the
-// buffer holds the whole scrollback as text, so vim motions, search and yank work; i or a
-// returns to the live terminal.
+// buffer holds the whole scrollback as text, so vim motions, search and yank work, and new
+// output keeps coming in; i or a returns to the live terminal.
 //
 // Sessions run in Rust and survive webview reloads; startup re-attaches to them.
 
@@ -12,7 +12,7 @@ import { defineKey } from '../core/keymap.js';
 import { defineMajorMode, setMajorMode, bufferKeymaps } from '../core/modes.js';
 import { getBufferCreate, generateNewBufferName, currentBuffer, bufferList } from '../core/buffer.js';
 import { selectedWindow, setWindowBuffer, displayBuffer, windowList } from '../core/window.js';
-import { viewMetrics, visibleLineCount } from '../core/view.js';
+import { viewMetrics, visibleLineCount, scrollViewBy } from '../core/view.js';
 import { invoke, createChannel, isTauri } from '../core/host.js';
 import { message } from '../core/echo.js';
 import { PolymerError } from '../core/errors.js';
@@ -92,7 +92,8 @@ function onFrame(b, f) {
   t.altScreen = f.altScreen;
   t.displayOffset = f.displayOffset;
   if (f.title !== null && f.title !== undefined) t.title = f.title;
-  if (!t.copyMode) renderLive(b);
+  if (t.copyMode) copyModeOutdated(b);
+  else renderLive(b);
   if (f.bell) runHooks('term-bell-hook', b);
 }
 
@@ -188,6 +189,7 @@ addHook('post-redisplay-hook', function termSyncSizes() {
     if (!b.live || b.term.exited) continue;
     const win = windowList().find((w) => w.buffer === b && w.bodyEl);
     if (!win) continue;
+    maybeRefreshCopyMode(b); // shown again, or back in normal state, with output to catch up on
     const { rows, cols } = windowGrid(win);
     if (rows === b.term.rows && cols === b.term.cols) continue;
     if (b.term.pendingSize?.rows === rows && b.term.pendingSize?.cols === cols) continue;
@@ -203,21 +205,52 @@ addHook('post-redisplay-hook', function termSyncSizes() {
 // Copy mode
 
 /**
+ * Show a snapshot (from term_snapshot) as the buffer's text, and remember it in `cm`. A
+ * snapshot can be partial: it keeps lines `shift..shift + start` of the last one (the
+ * oldest `shift` lines went), then has lines from `start` on. Returns whether it was.
+ */
+function showSnapshot(b, cm, snap) {
+  const t = b.term;
+  const texts = snap.lines.map((l) => l.text);
+  const decos = snap.lines.map((l) => runsToDecos(l.runs));
+  const note = t.exited ? `\n[Process exited${t.exitCode != null ? ` with code ${t.exitCode}` : ''}]` : '';
+  const partial = !!(snap.start || snap.shift) && cm.texts?.length >= snap.shift + snap.start && b.lineCount >= cm.texts.length;
+  cm.screenStart = snap.screenStart;
+  if (!partial) {
+    cm.texts = texts;
+    cm.decos = decos;
+    b.setText(texts.join('\n') + note);
+    return false;
+  }
+  cm.texts = cm.texts.slice(snap.shift, snap.shift + snap.start).concat(texts);
+  cm.decos = cm.decos.slice(snap.shift, snap.shift + snap.start).concat(decos);
+  // Only the text that changed, so a big scrollback costs no more than a small one.
+  const opts = { inhibitReadOnly: true, undo: false };
+  if (snap.shift) b.deleteText(0, b.lineStart(snap.shift), opts);
+  const from = snap.start ? b.lineEnd(snap.start - 1) : 0;
+  b.replaceText(from, b.length, (snap.start ? '\n' : '') + texts.join('\n') + note, opts);
+  return true;
+}
+
+const copyModeAt = (b, p) => b.offsetAt(Math.max(0, Math.min(p.line, b.lineCount - 1)), p.col);
+
+/**
  * Copy mode: replace the live screen with the whole scrollback as text. The cursor (and a
  * visual selection's anchor, when entered by dragging the mouse) stays on the same
- * characters it was on in the live view.
+ * characters it was on in the live view. New output keeps coming in (see refreshCopyMode).
  */
 async function enterCopyMode(b) {
   const t = b.term;
-  t.copyMode = { decos: null }; // stop live frames from redrawing while we fetch
+  const cm = { decos: null }; // stops live frames from redrawing while we fetch
+  t.copyMode = cm;
   let snap;
   try {
     snap = await invoke('term_snapshot', { id: t.id });
   } catch (e) {
-    t.copyMode = null;
+    if (t.copyMode === cm) t.copyMode = null;
     throw e;
   }
-  if (b.state === 'insert') { t.copyMode = null; return; } // went back already
+  if (b.state === 'insert' || t.copyMode !== cm) { if (t.copyMode === cm) t.copyMode = null; return; } // went back already
   // Live row r is scrollback line (screenStart - displayOffset + r).
   const shift = snap.screenStart - (t.displayOffset ?? 0);
   const live = (pos) => {
@@ -226,14 +259,74 @@ async function enterCopyMode(b) {
   };
   const point = live(b.point.pos);
   const anchor = b.vim?.visual ? live(b.vim.visual.anchor.pos) : null;
-  t.copyMode = { decos: snap.lines.map((l) => runsToDecos(l.runs)) };
   b.cursorHidden = false;
-  b.setText(snap.lines.map((l) => l.text).join('\n') + (t.exited ? `\n[Process exited${t.exitCode != null ? ` with code ${t.exitCode}` : ''}]` : ''));
-  const at = (p) => b.offsetAt(Math.min(p.line, b.lineCount - 1), p.col);
-  if (anchor && b.vim?.visual) b.vim.visual.anchor.set(at(anchor));
-  b.point.set(at(point));
+  showSnapshot(b, cm, snap);
+  if (anchor && b.vim?.visual) b.vim.visual.anchor.set(copyModeAt(b, anchor));
+  b.point.set(copyModeAt(b, point));
   runHooks('term-copy-mode-hook', b, true);
   if (b.state === 'normal') message('Copy mode: vim keys over the scrollback; i or a returns to the prompt');
+  maybeRefreshCopyMode(b); // output that came while we fetched
+}
+
+// Copy mode keeps up with the terminal: new output is fetched (at most every COPY_REFRESH_MS)
+// while the buffer is shown and in normal state. Visual and operator-pending states wait,
+// so a selection isn't pulled out from under you.
+const COPY_REFRESH_MS = 200;
+
+/** The terminal changed while in copy mode. */
+function copyModeOutdated(b) {
+  b.term.copyMode.stale = true;
+  maybeRefreshCopyMode(b);
+}
+
+function maybeRefreshCopyMode(b) {
+  const cm = b.term?.copyMode;
+  if (!cm?.stale || !cm.texts || cm.busy || b.state !== 'normal' || !b.live) return;
+  if (!windowList().some((w) => w.buffer === b)) return; // when it's shown again (termSyncSizes)
+  cm.busy = true;
+  setTimeout(() => {
+    refreshCopyMode(b, cm).catch(() => {}).finally(() => {
+      cm.busy = false;
+      maybeRefreshCopyMode(b);
+    });
+  }, COPY_REFRESH_MS);
+}
+
+/**
+ * Show the terminal's new output in copy mode, without scrolling: the cursor and the view
+ * stay on the text they're on (new output goes below; when the oldest lines go, both move
+ * up with the text), so what you're reading or copying holds still.
+ */
+async function refreshCopyMode(b, cm) {
+  const t = b.term;
+  if (t?.copyMode !== cm || b.state !== 'normal') return;
+  cm.stale = false;
+  const snap = await invoke('term_snapshot', { id: t.id, from: cm.screenStart });
+  if (t.copyMode !== cm || b.state !== 'normal') { cm.stale = true; return; }
+  // (The selected window owns the buffer's point; others keep their own.)
+  const sel = selectedWindow();
+  const views = windowList().filter((w) => w.buffer === b).map((w) => ({ w, ...b.posAt(w === sel ? b.point.pos : w.point.pos) }));
+  const oldTexts = cm.texts;
+  const partial = showSnapshot(b, cm, snap);
+  for (const { w, line, col } of views) {
+    // A partial snapshot says how far the lines moved; after a whole one, look for the line.
+    const moved = partial ? snap.shift : shiftedLines(oldTexts, cm.texts, line);
+    const at = copyModeAt(b, { line: line - moved, col });
+    if (w === sel) b.point.set(at);
+    else w.point.set(at);
+    if (moved) scrollViewBy(w, -moved);
+  }
+}
+
+/**
+ * How many lines the scrollback moved up between two snapshots, around `line`. Lines keep
+ * their place as history grows, until it's full and the oldest lines go.
+ */
+function shiftedLines(oldTexts, newTexts, line) {
+  const same = (k) => newTexts[line - k] === oldTexts[line] && (line === 0 || newTexts[line - k - 1] === oldTexts[line - 1]);
+  if (line >= oldTexts.length || same(0)) return 0;
+  for (let k = 1; k <= line; k++) if (same(k)) return k;
+  return 0;
 }
 
 /** Back to the live terminal: cursor on the prompt, scrolled to the bottom. */

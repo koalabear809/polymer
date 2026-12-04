@@ -7,7 +7,8 @@
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, Term, TermMode};
@@ -129,11 +130,23 @@ pub struct SessionInfo {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    /// Lines `start..` of the scrollback plus screen (each with its index `i`).
     lines: Vec<Row>,
-    /// Index into `lines` of the screen's first row.
+    /// The first line sent: the frontend keeps lines `shift..shift + start` of its last
+    /// snapshot as lines `0..start` (see `snapshot`). 0 for a whole snapshot.
+    start: usize,
+    /// How many lines everything moved up since the last snapshot (the oldest went).
+    shift: usize,
+    /// Index of the screen's first row.
     screen_start: usize,
     cursor_line: usize,
     cursor_col: usize,
+}
+
+/// Where `snapshot` left its marker: the line's index then, and its text.
+struct CopyMarker {
+    at: usize,
+    text: String,
 }
 
 struct Session {
@@ -152,6 +165,7 @@ struct Session {
     exit_code: Mutex<Option<u32>>,
     command: String,
     cwd: Option<String>,
+    copy_marker: Mutex<Option<CopyMarker>>,
 }
 
 #[derive(Default)]
@@ -419,6 +433,7 @@ pub fn term_spawn(state: State<'_, Terminals>, options: SpawnOptions, channel: C
         exit_code: Mutex::new(None),
         command: std::iter::once(program).chain(args).collect::<Vec<_>>().join(" "),
         cwd: options.cwd,
+        copy_marker: Mutex::new(None),
     });
     state.sessions.lock().unwrap().insert(id, session.clone());
 
@@ -494,32 +509,84 @@ pub fn term_scroll(state: State<'_, Terminals>, id: u32, delta: i32) -> Result<(
     Ok(())
 }
 
-/// The whole scrollback plus screen, for copy mode.
+/// The scrollback plus screen, for copy mode. With `from` (the `screen_start` of the last
+/// snapshot), only what changed since: see `snapshot`.
 #[tauri::command]
-pub fn term_snapshot(state: State<'_, Terminals>, id: u32) -> Result<Snapshot, String> {
+pub fn term_snapshot(state: State<'_, Terminals>, id: u32, from: Option<usize>) -> Result<Snapshot, String> {
     let s = state.get(id)?;
-    let term = s.term.lock().unwrap();
+    let mut term = s.term.lock().unwrap();
+    let mut marker = s.copy_marker.lock().unwrap();
+    Ok(snapshot(&mut term, &mut marker, from))
+}
+
+/// The scrollback plus screen.
+///
+/// History lines don't change, but they move up as the oldest go (once there are
+/// SCROLLBACK of them). To know how far, this leaves a marker on the newest history line: a
+/// selection, which Polymer doesn't otherwise use, and which alacritty moves with the text,
+/// even past the top. It drops the selection when it can't follow the text (the alt screen,
+/// clearing history, a resize to another width, a reset), and the marker's text is checked
+/// too; then the whole snapshot is sent again. So with `from` (the last snapshot's
+/// `screen_start`, which the marker was left just above), only the lines from there
+/// (shifted) on are sent, plus any history lines that have since gone back on the screen.
+fn snapshot<T: EventListener>(term: &mut Term<T>, marker: &mut Option<CopyMarker>, from: Option<usize>) -> Snapshot {
+    let rows = term.grid().screen_lines();
+    let cols = term.grid().columns();
+    let history = term.grid().total_lines().saturating_sub(rows);
+    let mut shift = None;
+    if let (Some(from), Some(m)) = (from, marker.as_ref()) {
+        if m.at + 1 == from {
+            if let Some(range) = term.selection.as_ref().and_then(|sel| sel.to_range(term)) {
+                let now = range.start.line.0 + history as i32;
+                let same = now >= 0
+                    && now as usize <= m.at
+                    && render_row(&term.grid()[range.start.line], cols, term.colors()).text == m.text;
+                if same {
+                    shift = Some(m.at - now as usize);
+                }
+            }
+        }
+    }
+    let (start, shift) = match (shift, from) {
+        (Some(shift), Some(from)) => ((from - shift).min(history), shift),
+        _ => (0, 0),
+    };
+
     let grid = term.grid();
-    let rows = grid.screen_lines();
-    let cols = grid.columns();
-    let history = grid.total_lines().saturating_sub(rows);
     let colors = term.colors();
-    let mut lines = Vec::with_capacity(history + rows);
     let cursor = grid.cursor.point;
     let mut cursor_col = 0;
-    for (i, line) in (-(history as i32)..rows as i32).enumerate() {
+    let mut lines = Vec::with_capacity(history + rows - start);
+    for i in start..history + rows {
+        let line = i as i32 - history as i32;
         let r = render_row(&grid[Line(line)], cols, colors);
         if line == cursor.line.0 {
             cursor_col = r.col_index[cursor.column.0.min(cols)];
         }
         lines.push(Row { i, text: r.text, runs: r.runs });
     }
-    Ok(Snapshot {
+
+    // The marker for next time.
+    if history > 0 {
+        let point = Point::new(Line(-1), Column(0));
+        let mut sel = Selection::new(SelectionType::Simple, point, Side::Left);
+        sel.update(point, Side::Right);
+        let text = render_row(&grid[Line(-1)], cols, colors).text;
+        term.selection = Some(sel);
+        *marker = Some(CopyMarker { at: history - 1, text });
+    } else {
+        term.selection = None;
+        *marker = None;
+    }
+
+    Snapshot {
         lines,
+        start,
+        shift,
         screen_start: history,
         cursor_line: history + cursor.line.0.max(0) as usize,
         cursor_col,
-    })
+    }
 }
 
 #[tauri::command]
@@ -612,6 +679,112 @@ mod tests {
         // columns 0,1 -> 日 ; 2,3 -> 本 ; 4 -> x
         assert_eq!(&r.col_index[..6], &[0, 1, 1, 2, 2, 3]);
         assert_eq!(t.grid().cursor.point.column.0, 5);
+    }
+
+    /// A terminal with `history` lines of scrollback, and its parser.
+    fn small_term(cols: usize, rows: usize, history: usize) -> (Term<NoEvents>, Processor) {
+        let config = Config { scrolling_history: history, ..Config::default() };
+        (Term::new(config, &Size { cols, rows }, NoEvents), Processor::new())
+    }
+
+    fn print(t: &mut Term<NoEvents>, p: &mut Processor, from: usize, to: usize) {
+        for i in from..to {
+            p.advance(t, format!("line{i}\r\n").as_bytes());
+        }
+    }
+
+    /// What the frontend does with a snapshot: keep part of what it had, add the rest.
+    fn apply(old: &[String], s: &Snapshot) -> Vec<String> {
+        let mut texts = old[s.shift..s.shift + s.start].to_vec();
+        assert!(s.lines.iter().enumerate().all(|(k, r)| r.i == s.start + k));
+        texts.extend(s.lines.iter().map(|r| r.text.clone()));
+        texts
+    }
+
+    /// Everything, the slow way.
+    fn all_lines(t: &Term<NoEvents>) -> Vec<String> {
+        let g = t.grid();
+        let history = g.total_lines() - g.screen_lines();
+        (-(history as i32)..g.screen_lines() as i32).map(|l| row(t, l).text).collect()
+    }
+
+    #[test]
+    fn copy_mode_snapshots_send_only_what_changed() {
+        let (mut t, mut p) = small_term(20, 3, 100);
+        let mut marker = None;
+        print(&mut t, &mut p, 0, 10);
+        let s = snapshot(&mut t, &mut marker, None);
+        assert_eq!((s.start, s.shift, s.lines.len()), (0, 0, all_lines(&t).len()));
+        let mut texts = apply(&[], &s);
+        assert_eq!(texts, all_lines(&t));
+
+        // More output: only the old screen and what came after are sent.
+        let from = s.screen_start;
+        print(&mut t, &mut p, 10, 15);
+        let s = snapshot(&mut t, &mut marker, Some(from));
+        assert_eq!((s.start, s.shift), (from, 0));
+        assert_eq!(s.lines.len(), all_lines(&t).len() - from);
+        texts = apply(&texts, &s);
+        assert_eq!(texts, all_lines(&t));
+
+        // Nothing new: just the screen.
+        let s2 = snapshot(&mut t, &mut marker, Some(s.screen_start));
+        assert_eq!(s2.lines.len(), 3);
+        assert_eq!(apply(&texts, &s2), all_lines(&t));
+    }
+
+    #[test]
+    fn copy_mode_snapshots_follow_history_past_its_limit() {
+        let (mut t, mut p) = small_term(20, 3, 8);
+        let mut marker = None;
+        print(&mut t, &mut p, 0, 20); // history full
+        let s = snapshot(&mut t, &mut marker, None);
+        let mut texts = apply(&[], &s);
+        let mut last = s.screen_start;
+        for (from, to) in [(20, 23), (23, 24), (24, 30)] {
+            print(&mut t, &mut p, from, to);
+            let s = snapshot(&mut t, &mut marker, Some(last));
+            assert_eq!(s.shift, to - from, "the oldest {} lines went", to - from);
+            assert!(s.start > 0, "not everything again");
+            texts = apply(&texts, &s);
+            assert_eq!(texts, all_lines(&t));
+            last = s.screen_start;
+        }
+
+        // More than the whole history at once: everything again.
+        print(&mut t, &mut p, 30, 50);
+        let s = snapshot(&mut t, &mut marker, Some(last));
+        assert_eq!(s.start, 0);
+        assert_eq!(apply(&texts, &s), all_lines(&t));
+    }
+
+    #[test]
+    fn copy_mode_snapshots_start_over_when_history_is_cleared_or_resized() {
+        let (mut t, mut p) = small_term(20, 3, 100);
+        let mut marker = None;
+        print(&mut t, &mut p, 0, 10);
+        let s = snapshot(&mut t, &mut marker, None);
+        let texts = apply(&[], &s);
+
+        p.advance(&mut t, b"\x1b[3J"); // clear scrollback
+        print(&mut t, &mut p, 10, 12);
+        let s2 = snapshot(&mut t, &mut marker, Some(s.screen_start));
+        assert_eq!(s2.start, 0);
+        let texts = apply(&texts, &s2);
+        assert_eq!(texts, all_lines(&t));
+
+        // Taller: history lines come back onto the screen, and are sent again.
+        print(&mut t, &mut p, 12, 20);
+        let s3 = snapshot(&mut t, &mut marker, Some(s2.screen_start));
+        let texts = apply(&texts, &s3);
+        t.resize(Size { cols: 20, rows: 6 });
+        let s4 = snapshot(&mut t, &mut marker, Some(s3.screen_start));
+        assert!(s4.start <= s4.screen_start);
+        assert_eq!(apply(&texts, &s4), all_lines(&t));
+
+        // A stale `from` (not the last snapshot's): everything.
+        let s5 = snapshot(&mut t, &mut marker, Some(1));
+        assert_eq!(s5.start, 0);
     }
 
     #[test]

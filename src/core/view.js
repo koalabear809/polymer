@@ -743,6 +743,9 @@ export function renderView(win, selected, point) {
   const hscroll = !wrapped && getVarOr('auto-hscroll-mode', true, buf);
   const contentW = hscroll ? gutterPx + (maxColumns(buf, tabWidth) + 2) * cw : 0;
   setStyle(body, 'overflow-x', hscroll ? '' : 'hidden');
+  // Without wrapping, the scroll position is ours (geom.scrollTop): the browser's scroll
+  // anchoring would move it again when lines above the view go (and the line elements move).
+  setStyle(body, 'overflow-anchor', wrapped ? '' : 'none');
   // Space below the last line: part of the scrollable height, and scrolled into view
   // along with the last line.
   const padPx = Math.max(0, Number(getVarOr('view-bottom-padding', 0, buf)) || 0) * lh;
@@ -757,6 +760,8 @@ export function renderView(win, selected, point) {
   g.maxTop = wrapped ? Infinity : Math.max(0, lineCount * lh + padPx - g.viewH);
   g.maxLeft = hscroll ? Infinity : 0; // wide characters can make lines wider than contentW
   if (g.scrollTop > g.maxTop) g.scrollTop = g.maxTop; // the text got shorter: the browser clamps too
+  if (win.pendingScrollLines && win.renderedBuffer === buf && !wrapped) setScroll(win, g.scrollTop + win.pendingScrollLines * lh);
+  win.pendingScrollLines = 0;
   if (!hscroll && g.scrollLeft) setScroll(win, undefined, 0);
 
   const viewH = g.viewH;
@@ -1001,6 +1006,14 @@ export function cursorClientRect(win) {
 }
 
 /** Where a window is scrolled: { top, height, viewH } (px), from its last redisplay. */
+/**
+ * Scroll `win` by `lines` (negative: up) at its next redisplay, e.g. to keep showing the
+ * same text after lines above it were deleted. Not a user scroll: point isn't moved into view.
+ */
+export function scrollViewBy(win, lines) {
+  win.pendingScrollLines = (win.pendingScrollLines ?? 0) + lines;
+}
+
 export function viewScrollInfo(win) {
   return win.scrollInfo ?? null;
 }
