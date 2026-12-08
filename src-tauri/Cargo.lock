@@ -2907,7 +2907,7 @@ dependencies = [
 
 [[package]]
 name = "polymer"
-version = "0.2.13"
+version = "0.2.14"
 dependencies = [
  "alacritty_terminal",
  "arboard",
