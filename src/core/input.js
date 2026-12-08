@@ -13,7 +13,7 @@ import { selectedWindow } from './window.js';
 import { setFocusTarget, focusInput, textSelectionActive } from './focus.js';
 import { onRedisplay } from './redisplay.js';
 import { helmActive } from './helm/helm.js';
-import { viewMetrics, cursorClientRect } from './view.js';
+import { viewMetrics, cursorClientRect, textScale } from './view.js';
 import { defcommand, addHook } from './registry.js';
 import { readClipboardText, readClipboardImage, imageFromBlob } from './clipboard.js';
 
@@ -90,7 +90,11 @@ function positionInput() {
   frameOrigin ??= ta.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
   const left = `${r.left - frameOrigin.left}px`;
   const top = `${r.top - frameOrigin.top}px`;
-  const height = `${viewMetrics().lh}px`;
+  const height = `${viewMetrics(win.buffer).lh}px`;
+  // IME pre-edit text is shown at the buffer's zoom.
+  const scale = textScale(win.buffer);
+  const fontSize = scale === 1 ? '' : `calc(var(--font-size) * ${scale})`;
+  if (ta.style.fontSize !== fontSize) ta.style.fontSize = fontSize;
   if (ta.style.left !== left) ta.style.left = left;
   if (ta.style.top !== top) ta.style.top = top;
   if (ta.style.height !== height) ta.style.height = height;
@@ -116,7 +120,7 @@ export function attachInput(el) {
     ta.classList.add('composing');
   });
   ta.addEventListener('compositionupdate', (e) => {
-    ta.style.width = `${Math.max(1, (e.data ?? '').length + 1) * viewMetrics().cw * 2}px`;
+    ta.style.width = `${Math.max(1, (e.data ?? '').length + 1) * viewMetrics(selectedWindow()?.buffer).cw * 2}px`;
   });
   ta.addEventListener('compositionend', (e) => {
     composing = false;

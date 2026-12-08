@@ -202,7 +202,7 @@ function modelsFor(b) {
 function windowColumns(b) {
   const win = windowList().find((w) => w.buffer === b && w.bodyEl?.clientWidth) ?? windowList().find((w) => w.buffer === b);
   const px = win?.bodyEl?.clientWidth;
-  const { cw } = viewMetrics();
+  const { cw } = viewMetrics(b);
   const cols = px && cw ? Math.max(20, Math.floor(px / cw) - 2) : 100;
   const fill = fillColumnLimit(b);
   return fill ? Math.min(cols, fill - 2) : cols;
@@ -704,6 +704,7 @@ function updateSpinner(b) {
 // Re-wrap when the window changes size.
 const redrawAllAgents = () => { for (const x of bufferList({ all: true })) if (x.agent && !x.agent.dead) scheduleRedraw(x); };
 addHook('window-configuration-change-hook', redrawAllAgents);
+addHook('text-scale-mode-hook', redrawAllAgents); // zooming changes the columns that fit
 if (typeof window !== 'undefined') window.addEventListener('resize', redrawAllAgents);
 
 function scheduleRedraw(b) {

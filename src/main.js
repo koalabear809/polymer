@@ -23,6 +23,7 @@ import './commands/dired.js';
 import './commands/filetree.js';
 import './notes/index.js';
 import './commands/image.js';
+import './commands/zoom.js';
 import './commands/language-modes.js';
 import './commands/drop.js';
 import './completion/index.js';

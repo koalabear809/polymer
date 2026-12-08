@@ -9,7 +9,7 @@ import { majorModeInfo, minorModeInfo } from './modes.js';
 import { runHooks, getVarOr, defvar } from './registry.js';
 import { PolymerError } from './errors.js';
 import { Marker } from './marker.js';
-import { createView, renderView, measureView, viewScrollInfo, offsetFromEvent, viewMetrics, visibleLineCount, eventInSignColumn } from './view.js';
+import { createView, renderView, measureView, viewScrollInfo, offsetFromEvent, viewMetrics, visibleLineCount, eventInSignColumn, textScale } from './view.js';
 import { focusInput, setSelectingText } from './focus.js';
 
 defvar('mode-line-format', null, {
@@ -518,6 +518,12 @@ function buildLayout(node) {
       });
       // Buffers can take over the wheel (a terminal scrolls its own history).
       body.addEventListener('wheel', (e) => {
+        // C-wheel (Cmd-wheel too) zooms text; buffers that draw themselves handle it below.
+        if ((e.ctrlKey || e.metaKey) && !w.buffer?.customRenderer) {
+          e.preventDefault();
+          runHooks('mouse-wheel-zoom-hook', w, e);
+          return;
+        }
         if (w.buffer?.onWheel && w.buffer.onWheel(e, w)) e.preventDefault();
       }, { passive: false });
     }
@@ -698,10 +704,11 @@ function defaultModeLine(win, buf) {
     .filter(Boolean);
   // Buffers that aren't text describe themselves instead of line:column.
   const position = buf.modeLineInfo ? buf.modeLineInfo(win) : `${line + 1}:${col}  ${where}`;
+  const scale = textScale(buf);
   return {
     state,
     left: `${segments.length ? `${segments.join(' ')} ` : ''}${flag} ${buf.name}`,
-    right: `${position}  (${[mode?.lighter ?? buf.mode, ...minors].join(' ')})`,
+    right: `${scale === 1 ? '' : `${Math.round(scale * 100)}%  `}${position}  (${[mode?.lighter ?? buf.mode, ...minors].join(' ')})`,
   };
 }
 
@@ -792,7 +799,7 @@ onRedisplay(redisplayWindows);
 
 /** Scroll a window by `lines` (negative scrolls up). The cursor follows if it leaves the view. */
 export function scrollWindow(lines, win = selected) {
-  win.bodyEl.scrollTop += lines * viewMetrics().lh;
+  win.bodyEl.scrollTop += lines * viewMetrics(win.buffer).lh;
   win.scrollTop = win.bodyEl.scrollTop;
   win.userScrolled = true;
   scheduleRedisplay();

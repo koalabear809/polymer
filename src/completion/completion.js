@@ -615,7 +615,7 @@ function buildRows(s, visible, n, kinds, doc) {
 function placePopup(s, rect, kinds, doc) {
   const b = s.buffer;
   // Below the cursor, lined up with the start of the prefix; above it when there's no room.
-  const { cw } = viewMetrics();
+  const { cw } = viewMetrics(b);
   const { w: pw, h: ph, dw, lead, frame: fr, echoH } = popup.size;
   let left = rect.left - fr.left - (b.point.pos - s.start) * cw - lead;
   left = Math.max(0, Math.min(left, fr.width - pw));

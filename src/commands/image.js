@@ -95,6 +95,10 @@ export async function openImage(path) {
     zoomBy(b, e.deltaY < 0 ? 1 : -1);
     return true;
   };
+  b.onTextScale = (steps) => {
+    if (steps) zoomBy(b, steps);
+    else { b.image.zoom = null; b.touch(); }
+  };
   await load(b, path);
   return b;
 }

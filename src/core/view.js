@@ -30,7 +30,26 @@ export function fillColumnLimit(buf) {
   return Math.max(10, Number(getVarOr('visual-fill-column-width', 100, buf)) || 100);
 }
 
-let metrics = null;
+defvar('text-scale-mode-amount', 0, { local: true, doc: 'Zoom level of a buffer\'s text, in steps (positive: larger, negative: smaller). Buffer-local; see text-scale-increase. setDefault(\'text-scale-mode-amount\', 2) zooms every buffer you haven\'t zoomed yourself.' });
+defvar('text-scale-mode-step', 1.1, { doc: 'Factor each zoom step scales the text by.' });
+
+export const TEXT_SCALE_MIN = -6;
+export const TEXT_SCALE_MAX = 12;
+
+/** The zoom level of `buf`, in steps. */
+export function textScaleAmount(buf) {
+  const n = Math.round(Number(getVarOr('text-scale-mode-amount', 0, buf)) || 0);
+  return Math.max(TEXT_SCALE_MIN, Math.min(TEXT_SCALE_MAX, n));
+}
+
+/** Factor `buf`'s text is drawn at (1: the normal size). Buffers that draw themselves zoom their own way. */
+export function textScale(buf) {
+  if (!buf || buf.customRenderer) return 1;
+  const step = Number(getVarOr('text-scale-mode-step', 1.1, buf)) || 1.1;
+  return Math.round(step ** textScaleAmount(buf) * 10000) / 10000;
+}
+
+const metrics = new Map();     // text scale -> { cw, lh }
 let epoch = 0;                 // bumped to make all windows recompute their lines (unchanged ones are kept)
 const globalDecorators = [];   // like buffer.decorators, but applied to every buffer
 
@@ -44,36 +63,41 @@ export function removeGlobalDecorator(fn) { const i = globalDecorators.indexOf(f
  */
 export function invalidateAllViews() { epoch++; }
 
-/** { cw, lh }: character width and line height in px. */
-export function viewMetrics() {
-  if (!metrics) measure();
-  return metrics;
+/** { cw, lh }: character width and line height in px, at `buf`'s zoom (without one: unzoomed). */
+export function viewMetrics(buf) {
+  const scale = textScale(buf ?? null);
+  return metrics.get(scale) ?? measure(scale);
 }
 
-export function measure() {
+function measure(scale) {
+  const zoom = document.createElement('div');
+  zoom.className = 'text-zoom';
+  zoom.style.setProperty('--text-scale', String(scale));
   const probe = document.createElement('div');
   probe.className = 'line';
   probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
   const span = document.createElement('span');
   span.textContent = 'M'.repeat(200);
   probe.appendChild(span);
-  document.body.appendChild(probe);
+  zoom.appendChild(probe);
+  document.body.appendChild(zoom);
   const r = span.getBoundingClientRect();
   const lh = probe.getBoundingClientRect().height;
-  probe.remove();
-  metrics = { cw: r.width / 200 || 8, lh: lh || 20 };
-  return metrics;
+  zoom.remove();
+  const m = { cw: r.width / 200 || 8 * scale, lh: lh || 20 * scale };
+  metrics.set(scale, m);
+  return m;
 }
 
 /** Forget cached metrics (after font changes). */
-export function invalidateMetrics() { metrics = null; }
+export function invalidateMetrics() { metrics.clear(); }
 
 // ---------------------------------------------------------------------------
 // DOM construction
 
 export function createView(win, onScroll) {
   const body = document.createElement('div');
-  body.className = 'window-body';
+  body.className = 'window-body text-zoom';
   const spacer = document.createElement('div');
   spacer.className = 'view-spacer';
   const lines = document.createElement('div');
@@ -86,7 +110,9 @@ export function createView(win, onScroll) {
   // view still when lines above it are laid out (content-visibility) or the text shrinks.
   let pointerDown = false;
   let userInputAt = -Infinity;
-  body.addEventListener('wheel', () => { userInputAt = performance.now(); }, { passive: true });
+  body.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey && !e.metaKey) userInputAt = performance.now(); // those zoom, not scroll
+  }, { passive: true });
   body.addEventListener('pointerdown', () => {
     pointerDown = true;
     const up = () => {
@@ -154,12 +180,12 @@ function gutterWidthChars(buf) {
 export function eventInSignColumn(win, e) {
   if (!signWidthChars(win.buffer) || !e.target?.closest?.('.gutter')) return false;
   const x = e.clientX - win.bodyEl.getBoundingClientRect().left;
-  return x >= 0 && x < SIGN_CHARS * viewMetrics().cw + 2;
+  return x >= 0 && x < SIGN_CHARS * viewMetrics(win.buffer).cw + 2;
 }
 
 /** Width of the gutter (line numbers + fringe) in px. */
 function gutterPixels(buf) {
-  return gutterWidthChars(buf) * viewMetrics().cw + FRINGE;
+  return gutterWidthChars(buf) * viewMetrics(buf).cw + FRINGE;
 }
 
 /** Widest line in cells, accounting for tabs (the text keeps this up to date across edits). */
@@ -550,7 +576,7 @@ function measureWidth(lt, col) {
 
 /** Pixel position of a buffer column within a line: { x, w }. */
 function columnGeometry(win, buf, line, col, tabWidth) {
-  const { cw } = viewMetrics();
+  const { cw } = viewMetrics(buf);
   const text = buf.lineText(line);
   const lineEl = win.lineEls.get(line);
   if (isPlainLine(text) || !lineEl) {
@@ -567,7 +593,7 @@ function columnGeometry(win, buf, line, col, tabWidth) {
 /** Buffer offset for a mouse event inside a window body. */
 export function offsetFromEvent(win, e) {
   const buf = win.buffer;
-  const { cw, lh } = viewMetrics();
+  const { cw, lh } = viewMetrics(buf);
   const rect = win.bodyEl.getBoundingClientRect();
   const wrapped = !getVarOr('truncate-lines', true, buf);
   const tabWidth = getVarOr('tab-width', 4, buf);
@@ -697,6 +723,8 @@ function renderCustom(win, selected) {
   for (const el of [win.spacerEl, win.linesEl, win.cursorEl]) el.style.display = 'none';
   body.style.overflow = 'hidden';
   forgetStyles(body, win.spacerEl, win.linesEl);
+  setStyle(body, '--text-scale', '1');
+  win.lastLh = null;
   win.cursorBox = null;
   win.scrollInfo = null;
   buf.customRenderer(win, win.customEl, selected);
@@ -728,7 +756,16 @@ export function renderView(win, selected, point) {
   if (win.customEl) leaveCustom(win);
   if (!win.geom) measureView(win);
   const g = win.geom;
-  const { cw, lh } = viewMetrics();
+  const { cw, lh } = viewMetrics(buf);
+  setStyle(body, '--text-scale', String(textScale(buf)));
+  // The zoom changed under this window: keep the same text at the top.
+  const rescaled = !!win.lastLh && win.lastLh !== lh && win.renderedBuffer === buf;
+  const rescaledTop = rescaled ? (g.scrollTop * lh) / win.lastLh : 0;
+  if (rescaled) {
+    win.rangeFirst = -1;
+    win.wrappedRender = null; // fresh elements: off-screen lines remember their old heights
+  }
+  win.lastLh = lh;
   const lineCount = buf.lineCount;
   const tabWidth = getVarOr('tab-width', 4, buf);
   const numbers = getVarOr('display-line-numbers', 'relative', buf);
@@ -760,6 +797,10 @@ export function renderView(win, selected, point) {
   g.maxTop = wrapped ? Infinity : Math.max(0, lineCount * lh + padPx - g.viewH);
   g.maxLeft = hscroll ? Infinity : 0; // wide characters can make lines wider than contentW
   if (g.scrollTop > g.maxTop) g.scrollTop = g.maxTop; // the text got shorter: the browser clamps too
+  if (rescaled && !wrapped) {
+    g.scrollTop = body.scrollTop;
+    setScroll(win, rescaledTop);
+  }
   if (win.pendingScrollLines && win.renderedBuffer === buf && !wrapped) setScroll(win, g.scrollTop + win.pendingScrollLines * lh);
   win.pendingScrollLines = 0;
   if (!hscroll && g.scrollLeft) setScroll(win, undefined, 0);
@@ -770,7 +811,7 @@ export function renderView(win, selected, point) {
 
   let pos = buf.posAt(point);
   // (A size change, e.g. a horizontal scrollbar appearing, can also hide the cursor.)
-  const pointMoved = win.lastPoint !== point || win.lastTextVersion !== buf.textVersion || win.renderedBuffer !== buf || !!win.sizeChanged;
+  const pointMoved = win.lastPoint !== point || win.lastTextVersion !== buf.textVersion || win.renderedBuffer !== buf || !!win.sizeChanged || rescaled;
   win.sizeChanged = false;
 
   if (win.renderedBuffer !== buf) setScroll(win, win.scrollTop ?? 0, 0);
@@ -840,7 +881,7 @@ export function renderView(win, selected, point) {
 
   // What the lines show, and (separately) what depends on the cursor line: when only the
   // cursor moved to another line, the existing lines are patched and nothing is recomputed.
-  const key = `${epoch}|${buf.version}|${first}|${last}|${gutterChars}|${signChars}|${tabWidth}|${wrapped}`;
+  const key = `${epoch}|${buf.version}|${first}|${last}|${gutterChars}|${signChars}|${tabWidth}|${wrapped}|${lh}|${cw}`;
   const chromeKey = `${hl ? pos.line : -1}|${numbers === 'relative' ? pos.line : ''}|${gutterPx}`;
   const opts = { win, gutterChars, numberChars, signChars, gutterPx, numbers, pointLine: pos.line, hl, wrapped };
   let patch = null; // run after the cursor is measured, which then needs no new layout
@@ -953,7 +994,7 @@ function scheduleGrowRange(win) {
 
 /** Cursor position in a wrapped buffer, measured from the laid-out line: { cx, cy, w }. */
 function wrappedCursorGeometry(win, buf, pos, lineText, tabWidth, gutterPx) {
-  const { cw, lh } = viewMetrics();
+  const { cw, lh } = viewMetrics(buf);
   const body = win.bodyEl;
   const lineEl = win.lineEls.get(pos.line);
   const fallback = () => {
@@ -1020,7 +1061,7 @@ export function viewScrollInfo(win) {
 
 /** Number of fully visible lines in a window. */
 export function visibleLineCount(win) {
-  const { lh } = viewMetrics();
+  const { lh } = viewMetrics(win.buffer);
   // The last redisplay's measurement, if any (reading the DOM could force a layout).
   return Math.max(1, Math.floor((win.geom?.viewH ?? win.bodyEl?.clientHeight ?? lh) / lh));
 }

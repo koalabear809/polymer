@@ -328,7 +328,7 @@ defmotion('vim-jump-item', { type: 'inclusive', jump: true, doc: 'Jump to the ma
 
 function screenLines() {
   const win = selectedWindow();
-  const { lh } = viewMetrics();
+  const { lh } = viewMetrics(win.buffer);
   const top = Math.ceil(win.bodyEl.scrollTop / lh);
   const visible = Math.max(1, Math.floor(win.bodyEl.clientHeight / lh));
   return { top, bottom: top + visible - 1, visible };

@@ -267,6 +267,7 @@ function viewerFor(source) {
     zoom(b, e.deltaY < 0 ? 1 : -1);
     return true;
   };
+  b.onTextScale = (steps) => zoom(b, steps);
   source.mdViewer = b;
   return b;
 }

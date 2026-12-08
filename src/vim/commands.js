@@ -665,7 +665,7 @@ defcommand('vim-jump-forward', { doc: 'Go to a newer position in the jump list (
 function scrollAndMove(lines) {
   const b = cur();
   const win = selectedWindow();
-  const { lh } = viewMetrics();
+  const { lh } = viewMetrics(win.buffer);
   win.programmaticScroll = true;
   win.bodyEl.scrollTop += lines * lh;
   win.scrollTop = win.bodyEl.scrollTop;
@@ -687,7 +687,7 @@ defcommand('vim-scroll-line-up', { doc: 'Scroll the text down [count] lines (C-y
 function recenter(where) {
   const b = cur();
   const win = selectedWindow();
-  const { lh } = viewMetrics();
+  const { lh } = viewMetrics(win.buffer);
   const visible = visibleLineCount(win);
   const line = b.lineAt();
   const margin = Math.min(getVarOr('scroll-margin', 3), Math.floor((visible - 1) / 2));

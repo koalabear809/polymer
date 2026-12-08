@@ -171,7 +171,7 @@ function graphDecorator(buf, line) {
   const g = buf.git?.graph;
   const m = g?.meta[line];
   if (!m) return [];
-  const { cw, lh } = viewMetrics();
+  const { cw, lh } = viewMetrics(buf);
   const key = `${cw},${lh}`;
   if (m.svgKey !== key) { m.svg = rowSvg(m, g.graphCols, cw, lh); m.svgKey = key; }
   return [{ svg: m.svg }, ...m.decos];

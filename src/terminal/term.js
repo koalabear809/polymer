@@ -155,7 +155,7 @@ function setupBuffer(b, id) {
   };
   b.onWheel = (e) => {
     if (b.state !== 'insert' || b.term.exited) return false;
-    const { lh } = viewMetrics();
+    const { lh } = viewMetrics(b);
     b.term.wheel += e.deltaY / lh;
     const lines = Math.trunc(b.term.wheel);
     if (!lines) return true;
@@ -176,7 +176,7 @@ function setupBuffer(b, id) {
 // Size
 
 function windowGrid(win) {
-  const { cw } = viewMetrics();
+  const { cw } = viewMetrics(win.buffer);
   // After a redisplay, use the size it measured (reading the DOM then would lay out the page again).
   const rows = Math.max(2, visibleLineCount(win));
   const cols = Math.max(10, Math.floor(((win.geom?.viewW ?? win.bodyEl.clientWidth) - 8) / cw) - 1);

@@ -83,7 +83,7 @@ const FRINGE_PX = 8; // the space before a line's text (view.js)
 function columnsOf(win) {
   const px = win?.bodyEl?.clientWidth;
   if (!px) return null;
-  return Math.max(1, Math.floor((px - FRINGE_PX) / viewMetrics().cw) - 1);
+  return Math.max(1, Math.floor((px - FRINGE_PX) / viewMetrics(win.buffer).cw) - 1);
 }
 
 /**

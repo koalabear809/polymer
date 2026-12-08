@@ -99,12 +99,18 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
 .view-lines { position: absolute; top: 0; left: 0; will-change: transform; }
 .view-lines.wrapped-mode { position: relative; transform: none !important; }
 
+/* Text at a buffer's zoom (text-scale-increase): window bodies set --text-scale. */
+.text-zoom {
+  --text-size: calc(var(--font-size) * var(--text-scale, 1));
+  font-size: var(--text-size);
+}
+
 .line {
   /* One row, rounded to whole pixels: at 13px x 1.5 a row would be 19.5px, so rows would
      start on half pixels and text would sit alternately 19 and 20px apart. (The plain
      calc is the fallback where round() isn't supported.) */
-  --row: calc(var(--font-size) * var(--line-height));
-  --row: round(calc(var(--font-size) * var(--line-height)), 1px);
+  --row: calc(var(--text-size, var(--font-size)) * var(--line-height));
+  --row: round(calc(var(--text-size, var(--font-size)) * var(--line-height)), 1px);
   height: var(--row);
   line-height: var(--row);
   white-space: pre;

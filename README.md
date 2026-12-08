@@ -584,6 +584,10 @@ src-tauri/            Rust backend (files, processes, terminals, MCP server)
   Windows and Linux, `C-v` pastes in insert state; `C-S-v` pastes in any state and
   `C-S-c` copies a visual selection. On macOS, Cmd-V / Cmd-C.
 - `SPC h f` / `SPC h v` / `SPC h k` describe a function / variable / key
+- **Zoom** a buffer's text: `Cmd-=` / `Cmd--` / `Cmd-0` on macOS, `C-=` / `C--` / `C-0`
+  elsewhere (also in terminals), `C-wheel`, or `SPC t =` / `SPC t -` / `SPC t 0`. Each buffer
+  has its own zoom, shown in its mode line; Markdown views, images and web pages zoom too.
+  To start every buffer larger: `setDefault('text-scale-mode-amount', 2)`.
 - `SPC b b` switch buffers; in helm: `C-j`/`C-k` move, `TAB` actions, `C-SPC` mark,
   `C-z` preview, `Esc` for normal state (`j`/`k`, `gg`/`G`), `C-g` quit
 - `SPC w v` / `SPC w s` split; `C-w h/j/k/l` move between windows

@@ -265,6 +265,7 @@ function createBrowserBuffer(url) {
   setMajorMode(b, 'browser-mode');
   b.undoEnabled = false;
   b.browser = { id: nextId++, url, title: '', loading: true, error: null, zoom: 1, created: false, placed: null, bounds: null, placing: false, window: null, queue: Promise.resolve() };
+  b.onTextScale = (steps) => setZoom(steps ? b.browser.zoom * 1.1 ** steps : 1, b);
   b.headerLine = url;
   b.customRenderer = render;
   b.modeLineInfo = () => {
@@ -364,8 +365,7 @@ defcommand('browser-copy-url', { doc: 'Copy the page\'s URL (y).' }, async () =>
 defcommand('browser-open-externally', { doc: 'Open the page in the system browser (x).' }, async () => openExternal(await refreshUrl(requireBrowser())));
 defcommand('browser-devtools', { doc: 'Open the web inspector for the page (debug builds of Polymer).' }, () => call(requireBrowser().browser, 'browser_devtools'));
 
-async function setZoom(factor) {
-  const b = requireBrowser();
+async function setZoom(factor, b = requireBrowser()) {
   b.browser.zoom = Math.max(0.25, Math.min(5, factor));
   b.touch();
   await call(b.browser, 'browser_zoom', { factor: b.browser.zoom });
