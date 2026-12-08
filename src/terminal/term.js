@@ -393,13 +393,22 @@ export async function openTerminal(opts = {}) {
   return b;
 }
 
+// A renamed terminal keeps its name across a reload (sessionStorage lasts as long as the
+// shells do: until the app quits).
+const nameKey = (id) => `polymer-term-name:${id}`;
+addHook('buffer-renamed-hook', function termRememberName(b) {
+  if (b.term) sessionStorage.setItem(nameKey(b.term.id), b.name);
+});
+
 /** Re-attach to sessions still running in the backend (after a webview reload). */
 export async function reattachTerminals() {
   if (!isTauri) return 0;
   const list = (await invoke('term_list')) ?? [];
   for (const info of list) {
     if (sessions.has(info.id)) continue;
-    const b = getBufferCreate(generateNewBufferName(getVarOr('term-buffer-name', '*terminal*')));
+    const saved = sessionStorage.getItem(nameKey(info.id));
+    const b = getBufferCreate(generateNewBufferName(saved ?? getVarOr('term-buffer-name', '*terminal*')));
+    b.userNamed = saved !== null;
     setupBuffer(b, info.id);
     if (info.cwd) setLocal('default-directory', info.cwd, b);
     await invoke('term_attach', { id: info.id, channel: createChannel((ev) => handleEvent(b, ev)) });

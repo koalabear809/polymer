@@ -214,7 +214,7 @@ async function step(dir) {
   const next = await neighbour(b, dir);
   await load(b, next);
   const name = basename(next);
-  if (b.name !== name) renameBuffer(b, generateNewBufferName(name));
+  if (!b.userNamed && b.name !== name) renameBuffer(b, generateNewBufferName(name));
   scheduleRedisplay();
   message('%s', abbreviateFileName(next));
 }

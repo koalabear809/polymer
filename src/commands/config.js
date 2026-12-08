@@ -89,6 +89,7 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
   'b n': 'next-buffer',
   'b p': 'previous-buffer',
   'b r': 'revert-buffer',
+  'b R': 'rename-buffer',
   'b s': 'save-buffer',
   'b x': 'switch-to-scratch-buffer',
   'b m': 'view-echo-area-messages',

@@ -71,7 +71,7 @@ const call = (st, cmd, args) => queue(st, async () => {
 function setTitle(b, title) {
   b.browser.title = title;
   const name = `*browser: ${title.length > 40 ? `${title.slice(0, 39)}…` : title}*`;
-  if (b.name !== name) renameBuffer(b, generateNewBufferName(name));
+  if (!b.userNamed && b.name !== name) renameBuffer(b, generateNewBufferName(name));
 }
 
 function setUrl(b, url) {

@@ -134,7 +134,7 @@ export async function dired(dir, { buffer, focus, display = true } = {}) {
   if (b.dired?.dir !== dir) {
     b.dired = { dir, entries: [], marks: new Map(), lineDecos: [], nameCol: 0 };
     const name = bufferName(dir);
-    if (b.name !== name) renameBuffer(b, generateNewBufferName(name));
+    if (!b.userNamed && b.name !== name) renameBuffer(b, generateNewBufferName(name));
   }
   b.locals.set('default-directory', dir);
   b.locals.set('display-line-numbers', false);

@@ -2,14 +2,14 @@
 
 import { defcommand, defvar, setq, setLocal, getVarOr, allFunctions, functionInfo, call, runHooks } from '../core/registry.js';
 import { callInteractively } from '../core/command-loop.js';
-import { whereIs } from '../core/keymap.js';
+import { whereIs, defineKey } from '../core/keymap.js';
 import { keysToString } from '../core/keys.js';
 import { helm, completingRead, readString, yesOrNo } from '../core/helm/helm.js';
 import { message } from '../core/echo.js';
 import { evalString } from '../core/eval.js';
 import { prin1 } from '../core/printer.js';
 import {
-  bufferList, getBuffer, getBufferCreate, currentBuffer, killBufferInternal,
+  bufferList, getBuffer, getBufferCreate, currentBuffer, killBufferInternal, renameBuffer,
 } from '../core/buffer.js';
 import { setMajorMode, majorModeInfo } from '../core/modes.js';
 import {
@@ -160,6 +160,7 @@ defcommand('switch-to-buffer', { doc: 'Switch to a buffer chosen with helm, or c
           'Switch to buffer': (n) => setWindowBuffer(selectedWindow(), n),
           'Switch to buffer in other window': (n) => displayBuffer(n, { otherWindow: true }),
           'Kill buffer': (n) => killBufferAsking(n),
+          'Rename buffer': (n) => renameBufferAsking(getBuffer(n)),
         },
         preview: (n) => setWindowBuffer(selectedWindow(), n),
       },
@@ -170,6 +171,7 @@ defcommand('switch-to-buffer', { doc: 'Switch to a buffer chosen with helm, or c
           'Switch to buffer (adds it here)': (n) => setWindowBuffer(selectedWindow(), n),
           'Switch to buffer in other window': (n) => displayBuffer(n, { otherWindow: true }),
           'Kill buffer': (n) => killBufferAsking(n),
+          'Rename buffer': (n) => renameBufferAsking(getBuffer(n)),
         },
       },
       {
@@ -198,6 +200,33 @@ defcommand('kill-buffer', {
 }, (name) => killBufferAsking(name ?? currentBuffer()));
 
 defcommand('kill-current-buffer', { doc: 'Kill the current buffer.' }, () => killBufferAsking(currentBuffer()));
+
+/**
+ * Give `buf` a name the user chose. Buffers that name themselves (web pages, dired,
+ * images) see `userNamed` and leave it alone.
+ */
+function renameBufferTo(buf, newName) {
+  const name = String(newName ?? '').trim();
+  if (!name) throw new PolymerError('user-error', 'A buffer name can\'t be empty');
+  if (name === buf.name) return;
+  if (getBuffer(name)) throw new PolymerError('user-error', `Buffer name "${name}" is in use`);
+  renameBuffer(buf, name);
+  buf.userNamed = true;
+  runHooks('buffer-renamed-hook', buf);
+}
+
+const readBufferName = (buf) => readString(`Rename ${buf.name} to: `, { initial: buf.name, history: 'buffer-name-history' });
+
+async function renameBufferAsking(buf) {
+  renameBufferTo(buf, await readBufferName(buf));
+}
+
+defcommand('rename-buffer', {
+  doc: 'Give the current buffer a new name. A file buffer\'s file keeps its name.',
+  interactive: async () => [await readBufferName(currentBuffer())],
+}, (name) => renameBufferTo(currentBuffer(), name));
+
+defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, { 'b R': 'rename-buffer' });
 
 defcommand('previous-buffer', { doc: 'Show the previous buffer in the selected window.' }, () => {
   if (!switchToPrevBuffer(selectedWindow())) message('No previous buffer');
