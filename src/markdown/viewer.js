@@ -37,7 +37,7 @@ import { imageMimeType } from '../commands/image.js';
 
 defvar('markdown-view-font-size', 15, { doc: 'Base text size of the Markdown viewer, in pixels (+ / - / 0 scale it per buffer).' });
 defvar('markdown-view-font-family', null, { doc: 'CSS font-family for the Markdown viewer\'s text, or null for the system UI font. Code always uses the editor font.' });
-defvar('markdown-view-max-width', '46em', { doc: 'Widest the Markdown viewer\'s text column gets (any CSS length).' });
+defvar('markdown-view-max-width', 'none', { doc: 'Widest the Markdown viewer\'s text column gets: any CSS length (e.g. "46em"), or "none" (default) to fill the window.' });
 defvar('markdown-preview-follow', true, { doc: 'When true, a Markdown preview beside its source scrolls to keep the block at the source\'s cursor in view.' });
 defvar('markdown-view-render-delay', 150, { doc: 'Milliseconds to wait after an edit to the source before re-rendering its viewer.' });
 
@@ -299,7 +299,7 @@ function renderViewer(win, el) {
   ensureRendered(b);
   const fontSize = getVarOr('markdown-view-font-size', 15, b) * v.scale;
   const family = getVarOr('markdown-view-font-family', null, b);
-  const maxWidth = getVarOr('markdown-view-max-width', '46em', b);
+  const maxWidth = getVarOr('markdown-view-max-width', 'none', b);
   const key = `${v.gen}|${fontSize}|${family}|${maxWidth}`;
   let article = el.querySelector(':scope > .md-view > article');
   if (win.customState !== key || !article) {
