@@ -241,6 +241,7 @@ export const api = {
 
   // terminals
   openTerminal: terminal.openTerminal,
+  setTermColors: terminal.setTermColors,
 
   // errors
   PolymerError: errors.PolymerError,

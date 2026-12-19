@@ -7,7 +7,7 @@
 //
 // Sessions run in Rust and survive webview reloads; startup re-attaches to them.
 
-import { defcommand, defvar, getVarOr, setLocal, addHook, runHooks } from '../core/registry.js';
+import { defcommand, defvar, getVarOr, setq, setLocal, addHook, addVariableWatcher, runHooks } from '../core/registry.js';
 import { defineKey } from '../core/keymap.js';
 import { defineMajorMode, setMajorMode, bufferKeymaps } from '../core/modes.js';
 import { getBufferCreate, generateNewBufferName, currentBuffer, bufferList } from '../core/buffer.js';
@@ -24,6 +24,75 @@ defvar('term-buffer-name', '*terminal*', { doc: 'Base name for terminal buffers.
 defvar('term-escape-passthrough-in-fullscreen', true, {
   doc: 'When true, ESC goes to full-screen programs (vim, htop, less) instead of entering copy mode. C-\\ ESC always sends ESC.',
 });
+defvar('term-colors', { bg: '#000000' }, {
+  doc: [
+    'Terminal color overrides applied on top of the active theme (set in init.js):',
+    '  bg       default terminal background (default: "#000000"; null or "theme" uses the theme\'s --bg)',
+    '  fg       default terminal foreground (null uses the theme\'s --fg)',
+    '  cursor   cursor color in live terminal buffers (null uses fg)',
+    '  palette  ANSI 16-color overrides: an array, or { 0..15: color }',
+    'Numeric keys 0..15 at the top level also work as shorthand for palette entries.',
+    'Example: setq(\'term-colors\', { bg: \'#0a0a0f\', fg: \'#e5e5e5\', cursor: \'#7aa2f7\', palette: { 1: \'#ff5555\' } })',
+  ].join('\n'),
+});
+
+/** Convert a `term-colors` configuration object into CSS custom properties. */
+export function termColorVars(cfg = {}) {
+  const vars = {};
+  const c = cfg && typeof cfg === 'object' ? cfg : {};
+  if (c.bg === null || c.bg === 'theme') vars['--term-bg'] = 'var(--bg)';
+  else if (typeof c.bg === 'string' && c.bg) vars['--term-bg'] = c.bg;
+  if (typeof c.fg === 'string' && c.fg) vars['--term-fg'] = c.fg;
+  if (typeof c.cursor === 'string' && c.cursor) vars['--term-cursor'] = c.cursor;
+  const applyIdx = (k, v) => {
+    const idx = Number(k);
+    if (Number.isInteger(idx) && idx >= 0 && idx <= 15 && typeof v === 'string' && v) {
+      vars[`--term-override-${idx}`] = v;
+    }
+  };
+  if (c.palette && typeof c.palette === 'object') {
+    for (const [k, v] of Object.entries(c.palette)) applyIdx(k, v);
+  }
+  for (const [k, v] of Object.entries(c)) {
+    if (/^\d+$/.test(k)) applyIdx(k, v);
+  }
+  return vars;
+}
+
+let appliedTermVars = [];
+
+function applyTermColors(cfg = getVarOr('term-colors', { bg: '#000000' }, null)) {
+  if (typeof document === 'undefined' || !document.documentElement?.style) return;
+  const root = document.documentElement.style;
+  const vars = termColorVars(cfg);
+  for (const k of appliedTermVars) if (!(k in vars)) root.removeProperty(k);
+  for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
+  appliedTermVars = Object.keys(vars);
+}
+
+/** Merge terminal color overrides into `term-colors` and apply immediately (for init.js). */
+export function setTermColors(overrides = {}) {
+  const prev = getVarOr('term-colors', {}, null);
+  const base = prev && typeof prev === 'object' ? prev : {};
+  const next = { ...base, ...overrides };
+  if (overrides.palette !== undefined || base.palette !== undefined) {
+    if (overrides.palette === null) {
+      delete next.palette;
+    } else if (Array.isArray(overrides.palette)) {
+      next.palette = [...overrides.palette];
+    } else {
+      const prevPal = Array.isArray(base.palette)
+        ? Object.fromEntries(base.palette.map((c, i) => [i, c]))
+        : (base.palette ?? {});
+      next.palette = { ...prevPal, ...(overrides.palette ?? {}) };
+    }
+  }
+  return setq('term-colors', next, null);
+}
+
+addVariableWatcher('term-colors', (_name, value) => applyTermColors(value));
+addHook('after-load-theme-hook', () => applyTermColors());
+applyTermColors();
 
 defineMajorMode('term-mode', {
   parent: 'special-mode',

@@ -28,6 +28,7 @@
   --term-4: #458588; --term-5: #b16286; --term-6: #689d6a; --term-7: #a89984;
   --term-8: #928374; --term-9: #fb4934; --term-10: #b8bb26; --term-11: #fabd2f;
   --term-12: #83a598; --term-13: #d3869b; --term-14: #8ec07c; --term-15: #ebdbb2;
+  --term-bg: #000000;
   --font: "JetBrains Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
   --font-size: 13px;
   --line-height: 1.5;
@@ -580,6 +581,50 @@ body.helm-active #echo { display: none; }
 .tfg-bg { color: var(--bg); }
 .tbg-fg { background: var(--fg); }
 .tbg-bg { background: var(--bg); }
+.window.term-window .window-body {
+  background: var(--term-bg, #000000);
+  color: var(--term-fg, var(--fg));
+}
+.window.term-window .cursor-block:not(.state-normal):not(.state-visual):not(.state-inactive) {
+  background: var(--term-cursor, var(--term-fg, var(--fg)));
+  color: var(--term-bg, #000000);
+}
+.window.term-window .tfg-fg { color: var(--term-fg, var(--fg)); }
+.window.term-window .tfg-bg { color: var(--term-bg, #000000); }
+.window.term-window .tbg-fg { background: var(--term-fg, var(--fg)); }
+.window.term-window .tbg-bg { background: var(--term-bg, #000000); }
+.window.term-window .tfg-0 { color: var(--term-override-0, var(--term-0)); }
+.window.term-window .tfg-1 { color: var(--term-override-1, var(--term-1)); }
+.window.term-window .tfg-2 { color: var(--term-override-2, var(--term-2)); }
+.window.term-window .tfg-3 { color: var(--term-override-3, var(--term-3)); }
+.window.term-window .tfg-4 { color: var(--term-override-4, var(--term-4)); }
+.window.term-window .tfg-5 { color: var(--term-override-5, var(--term-5)); }
+.window.term-window .tfg-6 { color: var(--term-override-6, var(--term-6)); }
+.window.term-window .tfg-7 { color: var(--term-override-7, var(--term-7)); }
+.window.term-window .tfg-8 { color: var(--term-override-8, var(--term-8)); }
+.window.term-window .tfg-9 { color: var(--term-override-9, var(--term-9)); }
+.window.term-window .tfg-10 { color: var(--term-override-10, var(--term-10)); }
+.window.term-window .tfg-11 { color: var(--term-override-11, var(--term-11)); }
+.window.term-window .tfg-12 { color: var(--term-override-12, var(--term-12)); }
+.window.term-window .tfg-13 { color: var(--term-override-13, var(--term-13)); }
+.window.term-window .tfg-14 { color: var(--term-override-14, var(--term-14)); }
+.window.term-window .tfg-15 { color: var(--term-override-15, var(--term-15)); }
+.window.term-window .tbg-0 { background: var(--term-override-0, var(--term-0)); }
+.window.term-window .tbg-1 { background: var(--term-override-1, var(--term-1)); }
+.window.term-window .tbg-2 { background: var(--term-override-2, var(--term-2)); }
+.window.term-window .tbg-3 { background: var(--term-override-3, var(--term-3)); }
+.window.term-window .tbg-4 { background: var(--term-override-4, var(--term-4)); }
+.window.term-window .tbg-5 { background: var(--term-override-5, var(--term-5)); }
+.window.term-window .tbg-6 { background: var(--term-override-6, var(--term-6)); }
+.window.term-window .tbg-7 { background: var(--term-override-7, var(--term-7)); }
+.window.term-window .tbg-8 { background: var(--term-override-8, var(--term-8)); }
+.window.term-window .tbg-9 { background: var(--term-override-9, var(--term-9)); }
+.window.term-window .tbg-10 { background: var(--term-override-10, var(--term-10)); }
+.window.term-window .tbg-11 { background: var(--term-override-11, var(--term-11)); }
+.window.term-window .tbg-12 { background: var(--term-override-12, var(--term-12)); }
+.window.term-window .tbg-13 { background: var(--term-override-13, var(--term-13)); }
+.window.term-window .tbg-14 { background: var(--term-override-14, var(--term-14)); }
+.window.term-window .tbg-15 { background: var(--term-override-15, var(--term-15)); }
 .term-bold { font-weight: bold; }
 .term-italic { font-style: italic; }
 .term-underline { text-decoration: underline; }

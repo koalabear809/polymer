@@ -756,6 +756,7 @@ function renderWindow(win) {
   }
   win.el.classList.toggle('selected', isSel);
   win.el.classList.toggle('sidebar-window', !!win.sidebarSide);
+  win.el.classList.toggle('term-window', !!buf?.term);
   renderModeLine(win);
 }
 
