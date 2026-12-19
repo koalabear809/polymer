@@ -32,6 +32,7 @@ import './vim/index.js';
 import './syntax/index.js';
 import { initInstalledGrammars } from './syntax/grammars.js';
 import './markdown/viewer.js';
+import './draw/index.js';
 import { closeOrphanBrowsers } from './browser/browser.js';
 import { reattachTerminals } from './terminal/term.js';
 import { restoreChosenTheme, initThemeDirectory, loadThemes, themesReady } from './themes/themes.js';

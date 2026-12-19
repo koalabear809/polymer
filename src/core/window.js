@@ -511,6 +511,13 @@ function onWindowMouseDown(w, e) {
     document.addEventListener('mouseup', up);
     return;
   }
+  // Custom interactive views (like draw-mode) handle pointer events directly on their own DOM.
+  if (inBody && !onScrollbar && w.buffer.customRenderer && w.buffer.customPointer) {
+    if (!e.target?.closest?.('input, textarea, select, [contenteditable]') && !body.contains(document.activeElement)) {
+      focusInput();
+    }
+    return;
+  }
   // A click in the gutter's sign column (toggles a breakpoint, say) doesn't move point.
   if (inBody && !onScrollbar && eventInSignColumn(w, e)) {
     e.preventDefault();
@@ -562,6 +569,7 @@ function buildLayout(node) {
       // (window, offset, event): sidebars act on the item, for example.
       w.el.addEventListener('dblclick', (e) => {
         if (e.button !== 0 || !w.bodyEl.contains(e.target)) return;
+        if (w.buffer.customRenderer && w.buffer.customPointer) return;
         runHooks('mouse-double-click-hook', w, offsetFromEvent(w, e), e);
       });
       // Buffers can take over the wheel (a terminal scrolls its own history).
