@@ -61,6 +61,7 @@ function makeSidebar(id, buffer, options) {
     id,
     side: options.side === 'right' ? 'right' : 'left',
     width: options.width ?? null, // px; remembered when the sidebar is hidden
+    exclusive: !!options.exclusive, // mutually exclusive with other sidebars on the same edge
     buffer,
     def: null,                    // defineSidebar's definition, for rendered sidebars
     get window() { return windowOf(id); },
@@ -95,6 +96,7 @@ export function createSidebar(id, buffer, options = {}) {
   if (existing) {
     if (options.side) existing.side = options.side === 'right' ? 'right' : 'left';
     if (options.width) existing.width = options.width;
+    if (options.exclusive !== undefined) existing.exclusive = !!options.exclusive;
     if (existing.buffer !== buffer) {
       existing.buffer = buffer;
       const w = windowOf(id);
@@ -130,8 +132,18 @@ async function showInternal(s, { select = true }) {
   if (s.def) await ensureRendered(s);
   const existing = windowOf(id);
   if (existing) {
-    if (select) selectWindow(existing);
-    return existing;
+    if (existing.sidebarSide === s.side) {
+      if (select) selectWindow(existing);
+      return existing;
+    }
+    hideSidebar(id);
+  }
+  // Mutually exclusive sidebars: close any other visible sidebar on the same edge when
+  // either this sidebar or the visible one is marked exclusive.
+  for (const [otherId, other] of sidebars) {
+    if (otherId !== id && other.side === s.side && windowOf(otherId) && (s.exclusive || other.exclusive)) {
+      hideSidebar(otherId);
+    }
   }
   const win = splitFrame(s.side, s.buffer, s.width ?? s.def?.width ?? getVarOr('sidebar-width', 300));
   win.dedicated = true;
@@ -228,6 +240,7 @@ export function defineSidebar(id, def) {
   const s = sidebars.get(id) ?? makeSidebar(id, null, def);
   s.def = { ...def };
   if (def.side) s.side = def.side === 'right' ? 'right' : 'left';
+  if (def.exclusive !== undefined) s.exclusive = !!def.exclusive;
   sidebars.set(id, s);
   // Already showing: pick up the new definition.
   if (s.buffer?.live && s.buffer.sidebar) refreshSidebar(id).catch(() => {});

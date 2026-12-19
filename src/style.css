@@ -641,9 +641,13 @@ body.helm-active #echo { display: none; }
 .agent-spinner { display: inline-block; width: 2ch; color: var(--accent); }
 .agent-tool { color: var(--fg-muted); }
 .agent-status-completed { color: var(--green); }
-.agent-status-in_progress { color: var(--yellow); }
+.agent-status-in_progress, .agent-status-running { color: var(--yellow); }
 .agent-status-pending { color: var(--fg-dim); }
 .agent-status-failed { color: var(--error); }
+.agent-status-cancelled, .agent-status-killed { color: var(--fg-dim); }
+.agent-sidebar-section { color: var(--accent-2); font-weight: bold; }
+.agent-sidebar-label { color: var(--fg-muted); }
+.agent-sidebar-action { color: var(--accent); }
 .agent-done { color: var(--fg-dim); text-decoration: line-through; }
 .agent-code { color: var(--syn-string); }
 /* Opaque, not a translucent tint: rows are fractional pixels tall (19.5px at the default

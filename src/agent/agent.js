@@ -6,6 +6,7 @@
 //
 // Agents are defined in agent-definitions; add your own ACP agent with defineAgent:
 //   defineAgent('gemini', { label: 'Gemini CLI', command: 'gemini', args: ['--experimental-acp'] })
+// Built in: claude-code and antigravity (agy acp); start one with (openAgent({ name: 'antigravity' })).
 
 import {
   defcommand, defvar, getVarOr, setq, setLocal, addHook, runHooks, call,
@@ -35,8 +36,10 @@ import { defineCompletionBackend } from '../completion/completion.js';
 
 defvar('agent-definitions', {
   'claude-code': { label: 'Claude Code', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'] },
+  // Needs agy 1.5+ and one interactive sign-in (or `agy acp --login`).
+  'antigravity': { label: 'Antigravity', command: 'agy', args: ['acp'] },
 }, { doc: 'ACP agents: name -> { label, command, args, env }.' });
-defvar('agent-default', 'claude-code', { doc: 'The agent started by SPC a a.' });
+defvar('agent-default', 'antigravity', { doc: 'The agent started by SPC a a.' });
 defvar('agent-env-remove', [
   'CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SESSION_ATTENDED',
   'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_CHILD_NOTES_DIR', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN',
@@ -62,7 +65,8 @@ defvar('agent-steer-presets', {
 }, { doc: 'Preset steering prompts. Keys are preset IDs, values are { label, prompt }.' });
 defvar('agent-thoughts-collapsed', true, { doc: 'Show thinking sections collapsed to their "Thinking" line by default (TAB on one toggles it; S-TAB toggles all sections).' });
 defvar('agent-tools-collapsed', true, { doc: 'Show tool calls (commands, searches, reads, edits, ...) collapsed to their header line by default (TAB on one shows its details; S-TAB toggles all sections).' });
-defvar('agent-show-banner', true, { doc: 'Show the session header line at the top of agent windows (its contents: agent-header-fields).' });
+defvar('agent-show-banner', false, { doc: 'Show the legacy session header line at the top of agent windows (replaced by the agent sidebar; contents: agent-header-fields).' });
+defvar('agent-log-unknown-updates', false, { doc: 'Append unrecognized ACP session/update notifications to the agent log buffer for debugging.' });
 defvar('agent-blank-line-height', 1, { doc: 'Height of blank lines between parts of the conversation, as a fraction of a line (1, the default, keeps every line the same height).' });
 defvar('agent-header-fields', ['model', 'effort', 'tokens', 'cost'], {
   doc: 'What the agent header line shows, in order. Fields: "model", "effort", "mode" (e.g. plan), "tokens" (input/output this session), "context" (tokens in the context window / its size), "cost" (the session\'s total, as the agent reports it).',
@@ -191,7 +195,7 @@ function diffLines(oldText, newText) {
 }
 
 /** Models for this session: what the agent reported, overlaid with agent-models. { id: { label, description } } */
-function modelsFor(b) {
+export function modelsFor(b) {
   const out = {};
   for (const m of b.agent.models ?? []) out[m.modelId] = { label: m.name, description: m.description };
   for (const [id, info] of Object.entries(getVarOr('agent-models', {}, b))) out[id] = { ...out[id], ...info };
@@ -372,7 +376,7 @@ async function dropFiles(b, paths) {
 }
 
 /** 12345 -> "12.3k", 1000000 -> "1M". */
-function compactNumber(n) {
+export function compactNumber(n) {
   if (n >= 1e6) return `${+(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
   if (n >= 1e3) return `${+(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k`;
   return String(n);
@@ -659,7 +663,7 @@ function shiftUndo(b, from, delta) {
 /** Redraw the read-only part, leaving the input alone. Only the changed tail is replaced. */
 function redraw(b) {
   const a = b.agent;
-  if (!a || !b.live) return;
+  if (!a || !b.live || !b.readOnlyBefore) return;
   const { transcript, meta, headerLine } = render(b);
   document.documentElement.style.setProperty('--agent-gap', String(getVarOr('agent-blank-line-height', 1, b)));
   const inputStart = b.readOnlyBefore.pos;
@@ -686,6 +690,7 @@ function redraw(b) {
 
   b.touch();
   updateSpinner(b);
+  runHooks('agent-redraw-hook', b);
 }
 
 /** While the agent is busy, redisplay the buffer every frame of the prompt's spinner. */
@@ -752,11 +757,17 @@ function onUpdate(b, { update }) {
     case 'tool_call_update': {
       let item = a.items.find((x) => x.type === 'tool' && x.id === update.toolCallId);
       if (!item) {
-        item = { type: 'tool', id: update.toolCallId, status: 'pending', content: [] };
+        item = { type: 'tool', id: update.toolCallId, status: 'pending', content: [], startedAt: Date.now() };
         a.items.push(item);
       }
-      for (const k of ['title', 'kind', 'status', 'content', 'locations', 'rawInput', 'rawOutput']) {
+      for (const k of ['title', 'kind', 'status', 'content', 'locations', 'rawInput', 'rawOutput', 'parentToolCallId', 'toolName']) {
         if (update[k] !== undefined && update[k] !== null) item[k] = update[k];
+      }
+      if (update._meta && typeof update._meta === 'object') {
+        item._meta = { ...(item._meta ?? {}), ...update._meta };
+      }
+      if ((item.status === 'completed' || item.status === 'failed' || item.status === 'cancelled') && !item.endedAt) {
+        item.endedAt = Date.now();
       }
       break;
     }
@@ -777,8 +788,15 @@ function onUpdate(b, { update }) {
       a.context = { used: update.used, size: update.size };
       if (update.cost) a.cost = update.cost;
       break;
-    default:
+    default: {
+      if (getVarOr('agent-log-unknown-updates', false, b)) {
+        const log = getBufferCreate(`*${a.label} log*`);
+        log.undoEnabled = false;
+        log.append(`[acp-update] ${JSON.stringify(update)}\n`);
+      }
+      runHooks('agent-update-hook', b, update);
       return;
+    }
   }
   runHooks('agent-update-hook', b, update);
   scheduleRedraw(b);
@@ -1053,14 +1071,17 @@ defineKey({ keymaps: 'agent-form-map', states: ['insert', 'normal'] }, {
 // Sessions
 
 /** Find (or start) the agent buffer for an agent and directory. */
-export async function openAgent({ name = getVarOr('agent-default', 'claude-code'), cwd, display = true } = {}) {
+export async function openAgent({ name = getVarOr('agent-default', 'antigravity'), cwd, display = true } = {}) {
   if (!isTauri) throw userError('Agents need the app (not a plain browser)');
   const def = getVarOr('agent-definitions', {}, null)[name];
   if (!def) throw userError(`Unknown agent: ${name} (see agent-definitions)`);
   cwd = cwd ?? await projectRoot();
   const existing = bufferList({ all: true }).find((x) => x.agent?.name === name && x.agent.cwd === cwd && !x.agent.dead);
   if (existing) {
-    if (display) setWindowBuffer(selectedWindow(), existing);
+    if (display) {
+      setWindowBuffer(selectedWindow(), existing);
+      runHooks('agent-opened-hook', existing);
+    }
     return existing;
   }
   const label = def.label ?? name;
@@ -1074,8 +1095,10 @@ export async function openAgent({ name = getVarOr('agent-default', 'claude-code'
   b.readOnlyBefore = new Marker(b, 0);
   b.agent = { 
     name, label, cwd, def, items: [], meta: [], busy: false, status: 'starting…', 
+    startedAt: Date.now(),
     modes: null, currentMode: null, currentModel: null, models: null, 
-    commands: [], client: null, sessionId: null, promptQueue: [], processingQueue: false,
+    commands: [], mcpServers: [], subagentEvents: new Map(),
+    client: null, sessionId: null, promptQueue: [], processingQueue: false,
     steerPrompts: [], // Active steering prompts
     tokens: { input: 0, output: 0 }, // Token usage tracking
     attachments: [], nextImage: 1, // pasted images waiting to be sent: [{ n, mimeType, data }]
@@ -1093,7 +1116,10 @@ export async function openAgent({ name = getVarOr('agent-default', 'claude-code'
     return [...(m.decos ?? []), ...(m.lineFace ? [{ lineFace: m.lineFace }] : []), ...(m.images ?? []).map((image) => ({ image }))];
   });
   redraw(b);
-  if (display) setWindowBuffer(selectedWindow(), b);
+  if (display) {
+    setWindowBuffer(selectedWindow(), b);
+    runHooks('agent-opened-hook', b);
+  }
   b.state = 'insert';
   b.point.set(b.length);
   startSession(b).catch((e) => {
@@ -1166,8 +1192,11 @@ async function startSession(b) {
 async function newSession(b) {
   const a = b.agent;
   try {
-    const res = await a.client.newSession(a.cwd.replace(/\/$/, '') || '/', await mcpServersFor(b));
+    const servers = await mcpServersFor(b);
+    a.mcpServers = servers;
+    const res = await a.client.newSession(a.cwd.replace(/\/$/, '') || '/', servers);
     a.sessionId = res.sessionId;
+    a.startedAt = Date.now();
     a.context = null; // filled in by the agent's usage updates
     a.cost = null;
     a.modes = res.modes ?? null;
@@ -1198,7 +1227,7 @@ async function newSession(b) {
   scheduleRedraw(b);
 }
 
-const flatChoices = (opt) => (opt?.options ?? []).flatMap((o) => o.options ?? [o]);
+export const flatChoices = (opt) => (opt?.options ?? []).flatMap((o) => o.options ?? [o]);
 const findOption = (opts, id, category) => opts?.find((o) => o.id === id || (category && o.category === category));
 
 /** Take the agent's current configOptions (model, effort, ...) as the truth. */
@@ -1221,9 +1250,37 @@ async function setAgentModel(a, modelId) {
   applyConfigOptions(a, res?.configOptions); // a model switch can change the effort choices
 }
 
+let targetAgentOverride = null;
+
+/** Run `fn` with `b` treated as the current agent buffer (e.g. from the agent sidebar). */
+export async function withAgentBuffer(b, fn) {
+  if (!b?.agent) throw userError('Not an agent buffer');
+  const prev = targetAgentOverride;
+  targetAgentOverride = b;
+  try {
+    return await fn(b);
+  } finally {
+    targetAgentOverride = prev;
+  }
+}
+
+/** Display agent buffer `b` in a normal window and move point to `item`'s first rendered line. */
+export function jumpToAgentItem(b, item) {
+  if (!b?.live || !b.agent) return;
+  displayBuffer(b);
+  if (item) {
+    const line = b.agent.meta.findIndex((m) => m?.item === item);
+    if (line >= 0) {
+      const pos = b.offsetAt(line, 0);
+      b.point.set(pos);
+      for (const w of windowList()) if (w.buffer === b) w.point.set(pos);
+    }
+  }
+}
+
 function requireAgent() {
-  const b = currentBuffer();
-  if (!b.agent) throw userError('Not an agent buffer');
+  const b = targetAgentOverride ?? currentBuffer();
+  if (!b?.agent) throw userError('Not an agent buffer');
   return b;
 }
 
@@ -1330,7 +1387,7 @@ export async function agentSend(b, text, options = {}) {
   if (fromInput) pruneAttachments(b);
   a.items.push({ type: 'user', text, ...(images.length ? { images } : {}) });
   a.busy = true;
-  a.turn = { text, stderr: '', start: a.items.length };
+  a.turn = { text, stderr: '', start: a.items.length, startedAt: Date.now() };
   redraw(b);
   scheduleTranscriptSave(b);
   b.point.set(b.length);
@@ -1363,7 +1420,7 @@ export async function agentSend(b, text, options = {}) {
 // ---------------------------------------------------------------------------
 // Commands
 
-defcommand('agent', { doc: 'Open the default agent (Claude Code) for this project (SPC a a).' }, () => openAgent());
+defcommand('agent', { doc: 'Open the default agent (Antigravity) for this project (SPC a a).' }, () => openAgent());
 
 defcommand('agent-select', { doc: 'Start a chosen agent for this project (SPC a A).' }, async () => {
   const defs = getVarOr('agent-definitions', {}, null);
@@ -1676,6 +1733,8 @@ defcommand('agent-new-session', { doc: 'Start a fresh conversation in this buffe
   releaseImages(b.agent);
   b.agent.items = [];
   b.agent.attachments = [];
+  b.agent.tokens = { input: 0, output: 0 };
+  b.agent.subagentEvents?.clear();
   b.agent.status = 'new session…';
   redraw(b);
   await newSession(b);
