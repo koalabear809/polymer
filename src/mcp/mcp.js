@@ -49,14 +49,37 @@ export function defineMcpTool(name, { description = '', inputSchema = { type: 'o
 export const mcpTools = () => [...tools.values()];
 export const mcpInfo = () => info;
 
+/** Resolve which live agent buffer initiated an MCP call (header first, then heuristic fallback). */
+export function resolveMcpAgentBuffer(context = {}, targetPath = null) {
+  if (context?.agentBufferName) {
+    let name = context.agentBufferName;
+    try { name = decodeURIComponent(name); } catch { /* raw header */ }
+    const b = getBuffer(name);
+    if (b?.live && b.agent && !b.agent.dead) return b;
+  }
+  const agents = bufferList({ all: true }).filter((b) => b.live && b.agent && !b.agent.dead);
+  const busy = agents.filter((b) => b.agent.busy);
+  if (targetPath && busy.length) {
+    const norm = String(targetPath).replace(/\\/g, '/');
+    const matches = busy
+      .filter((b) => b.agent.cwd && norm.startsWith(b.agent.cwd.replace(/\\/g, '/')))
+      .sort((a, b) => b.agent.cwd.length - a.agent.cwd.length);
+    if (matches.length) return matches[0];
+  }
+  if (busy.length === 1) return busy[0];
+  const cur = currentBuffer();
+  if (cur?.live && cur.agent && !cur.agent.dead) return cur;
+  return busy[0] ?? null;
+}
+
 // ---------------------------------------------------------------------------
 // Answering the server
 
-async function callTool(name, args) {
+async function callTool(name, args, context = {}) {
   const tool = tools.get(name);
   if (!tool) return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true };
   try {
-    const out = await tool.handler(args ?? {});
+    const out = await tool.handler(args ?? {}, context);
     const text = typeof out === 'string' ? out : JSON.stringify(out ?? null, null, 2);
     return { content: [{ type: 'text', text }] };
   } catch (e) {
@@ -64,11 +87,11 @@ async function callTool(name, args) {
   }
 }
 
-export async function handleMcpRequest(method, params) {
+export async function handleMcpRequest(method, params, context = {}) {
   if (method === 'tools/list') {
     return { tools: mcpTools().map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
   }
-  if (method === 'tools/call') return callTool(params?.name, params?.arguments);
+  if (method === 'tools/call') return callTool(params?.name, params?.arguments, context);
   throw new Error(`Unsupported: ${method}`);
 }
 
@@ -79,7 +102,8 @@ export async function startMcpServer() {
     if (ev.type !== 'request') return;
     let response;
     try {
-      response = { result: await handleMcpRequest(ev.method, ev.params) };
+      const context = ev.agentBuffer ? { agentBufferName: ev.agentBuffer } : {};
+      response = { result: await handleMcpRequest(ev.method, ev.params, context) };
     } catch (e) {
       response = { error: { message: e?.message ?? String(e) } };
     }
@@ -90,8 +114,16 @@ export async function startMcpServer() {
 }
 
 // New agent sessions get the server.
-addAgentMcpProvider(() => (info && getVarOr('mcp-server-enabled', true)
-  ? { type: 'http', name: 'polymer', url: info.url, headers: [{ name: 'Authorization', value: `Bearer ${info.token}` }] }
+addAgentMcpProvider((b) => (info && getVarOr('mcp-server-enabled', true)
+  ? {
+      type: 'http',
+      name: 'polymer',
+      url: info.url,
+      headers: [
+        { name: 'Authorization', value: `Bearer ${info.token}` },
+        ...(b?.name ? [{ name: 'X-Polymer-Agent-Buffer', value: encodeURIComponent(b.name) }] : []),
+      ],
+    }
   : null));
 
 // ---------------------------------------------------------------------------

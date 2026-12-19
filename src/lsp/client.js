@@ -12,6 +12,16 @@ import { isNotFound } from '../core/installer.js';
 
 export const TextDocumentSyncKind = { None: 0, Full: 1, Incremental: 2 };
 
+/**
+ * True when a server process spawned (typically a toolchain shim like rustup/asdf/pyenv
+ * or a global wrapper missing its runtime dependency) but immediately failed because the
+ * underlying language server isn't actually installed.
+ */
+export function isMissingServerOutput(text) {
+  if (!text) return false;
+  return /unknown binary\b|component .* is not installed|not installed for toolchain|no preset version installed|could not find a valid typescript installation/i.test(String(text));
+}
+
 const CLIENT_CAPABILITIES = {
   general: { positionEncodings: ['utf-16'] },
   workspace: {
@@ -138,6 +148,7 @@ export class LspClient {
       else if (ev.type === 'exit') this.handleExit(ev.code);
     });
     const l = this.launch;
+    const logFrom = this.log.length;
     this.logLine(`;; Starting ${[l.command, ...(l.args ?? [])].join(' ')} in ${this.root}`);
     try {
       this.procId = await invoke('proc_spawn', {
@@ -189,6 +200,12 @@ export class LspClient {
       this.kill();
       if (stopped) throw Object.assign(e, { stopped: true });
       this.state = 'failed'; // (also when it crashed meanwhile: kill() just said 'exited')
+      // Give any trailing stderr IPC chunk (e.g. a rustup proxy message) a moment to arrive.
+      await new Promise((r) => setTimeout(r, 30));
+      const startupLog = this.log.getText(logFrom, this.log.length);
+      if (!this.launch.installed && isMissingServerOutput(`${e.message}\n${startupLog}`)) {
+        e.notFound = true;
+      }
       throw e;
     }
     // Shut down while initializing: don't come back to life.

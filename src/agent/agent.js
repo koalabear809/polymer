@@ -44,9 +44,9 @@ import { defineCompletionBackend } from '../completion/completion.js';
 defvar('agent-definitions', {
   'claude-code': { label: 'Claude Code', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'] },
   // Needs agy 1.5+ and one interactive sign-in (or `agy acp --login`).
-  'antigravity': { label: 'Antigravity', command: 'agy', args: ['acp', '--dangerously-skip-permissions'] },
+  'antigravity': { label: 'Antigravity', command: 'agy', args: ['acp'] },
 }, { doc: 'ACP agents: name -> { label, command, args, env }.' });
-defvar('agent-default', 'antigravity', { doc: 'The agent started by SPC a a.' });
+defvar('agent-default', 'claude-code', { doc: 'The agent started by SPC a a.' });
 defvar('agent-env-remove', [
   'CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SESSION_ATTENDED',
   'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_CHILD_NOTES_DIR', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN',
@@ -1270,6 +1270,63 @@ function enqueueForm(b, buildForm, { hookParams = null, notifyMessage = '%s has 
   return a.formChain;
 }
 
+/** Build the in-buffer form schema for a single-choice confirmation prompt (no Other row). */
+export function choiceFormParams(title, prompt, options) {
+  return {
+    mode: 'form',
+    message: prompt,
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        choice: {
+          type: 'string',
+          title,
+          description: prompt,
+          oneOf: (options ?? []).map((o) => ({
+            const: o.value,
+            title: o.label,
+            description: o.description ?? '',
+          })),
+        },
+      },
+      required: ['choice'],
+    },
+  };
+}
+
+/**
+ * Ask the user a single-choice question inside agent buffer `b` (using the in-buffer form UI).
+ * Returns the chosen option's `value`, or null if cancelled/skipped/unavailable.
+ */
+export async function askAgentBufferChoice(b, {
+  title = 'Question',
+  prompt,
+  options,
+  kind = 'choice',
+  notifyMessage = '%s has a question for you in %s',
+  waitingLabel = null,
+  summaryLabel = null,
+  cancelText = null,
+} = {}) {
+  if (!b?.live || !b.agent || b.agent.dead || !options?.length) return null;
+  const formParams = choiceFormParams(title, prompt, options);
+  const res = await enqueueForm(b, () => {
+    const form = createForm(formParams);
+    form.kind = kind;
+    form.isChoice = true;
+    form.choiceOptions = options;
+    form.waitingLabel = waitingLabel;
+    form.summaryLabel = summaryLabel ?? title;
+    form.cancelText = cancelText;
+    return form;
+  }, {
+    hookParams: formParams,
+    notifyMessage,
+  });
+  if (res?.action === 'accept' && res.content?.choice !== undefined) return res.content.choice;
+  return null;
+}
+
 /** Answer an elicitation/create request: show the form, resolve with the response. */
 function askForm(b, params) {
   if (params?.mode !== 'form') return { action: 'cancel' }; // URL elicitations aren't supported
@@ -1293,6 +1350,14 @@ function finishForm(b, response) {
       a.items.push({ type: 'info', text: `Permission (${form.permissionTitle}): ${chosen}` });
     } else if (response.action === 'decline') {
       a.items.push({ type: 'info', text: `Cancelled permission: ${form.permissionTitle}` });
+    }
+  } else if (form.isChoice) {
+    if (response.action === 'accept') {
+      const val = response.content?.choice;
+      const opt = form.choiceOptions?.find((o) => o.value === val);
+      a.items.push({ type: 'info', text: `${form.summaryLabel}: ${opt?.label ?? val}` });
+    } else if (response.action === 'decline') {
+      a.items.push({ type: 'info', text: form.cancelText ?? `Cancelled: ${form.summaryLabel}` });
     }
   } else if (response.action === 'accept') {
     a.items.push({ type: 'info', text: `Answered:\n${formSummary(form).map((l) => `  ${l}`).join('\n')}` });
@@ -1376,13 +1441,14 @@ function renderForm(b, push) {
   }
   if (form.error) push(`  ${form.error}`, { ...tag, lineFace: 'agent-error' });
   const last = form.index === n - 1;
+  const confirmMode = form.kind === 'permission' || form.isChoice;
   const keys = [
     step.options && '↑↓ choose',
     step.kind === 'multi' && 'TAB check',
-    `RET ${form.kind === 'permission' ? 'confirm' : (last ? 'submit' : 'next')}`,
+    `RET ${confirmMode ? 'confirm' : (last ? 'submit' : 'next')}`,
     form.index > 0 && 'S-TAB back',
     !last && 'C-c C-c submit',
-    form.kind === 'permission' ? 'C-c C-k cancel' : 'C-c C-k skip',
+    confirmMode ? 'C-c C-k cancel' : 'C-c C-k skip',
   ].filter(Boolean).join('  ·  ');
   push(`  ${keys}`, { ...tag, lineFace: 'agent-form-hint' });
 }
@@ -1486,7 +1552,7 @@ defineKey({ keymaps: 'agent-form-map', states: ['insert', 'normal'] }, {
 // Sessions
 
 /** Find (or start) the agent buffer for an agent and directory. */
-export async function openAgent({ name = getVarOr('agent-default', 'antigravity'), cwd, display = true } = {}) {
+export async function openAgent({ name = getVarOr('agent-default', 'claude-code'), cwd, display = true } = {}) {
   if (!isTauri) throw userError('Agents need the app (not a plain browser)');
   const def = getVarOr('agent-definitions', {}, null)[name];
   if (!def) throw userError(`Unknown agent: ${name} (see agent-definitions)`);
@@ -1850,7 +1916,7 @@ export async function agentSend(b, text, options = {}) {
 // ---------------------------------------------------------------------------
 // Commands
 
-defcommand('agent', { doc: 'Open the default agent (Antigravity) for this project (SPC a a).' }, () => openAgent());
+defcommand('agent', { doc: 'Open the default agent (Claude Code) for this project (SPC a a).' }, () => openAgent());
 
 defcommand('agent-select', { doc: 'Start a chosen agent for this project (SPC a A).' }, async () => {
   const defs = getVarOr('agent-definitions', {}, null);

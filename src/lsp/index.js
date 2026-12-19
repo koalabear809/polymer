@@ -2,3 +2,4 @@
 
 import './servers.js';
 import './lsp.js';
+import './mcp.js';

@@ -506,8 +506,9 @@ defineAgentSidebarSection('session', {
           b.state = 'insert';
         }
       };
+      const waitingText = a.form.waitingLabel ?? (a.form.kind === 'permission' ? 'Waiting for permission' : 'Waiting for your answer');
       rows.push({
-        text: truncate(a.form.kind === 'permission' ? '  ? Waiting for permission' : '  ? Waiting for your answer', cols),
+        text: truncate(`  ? ${waitingText}`, cols),
         key: 'session:form',
         col: 2,
         face: 'agent-form-mark',

@@ -28,7 +28,7 @@ import { askInTurn } from '../core/installer.js';
 import { undoBoundary } from '../core/undo.js';
 import {
   dirname, stripSlash, asDirectory, listDirectory, readTextFile, writeTextFile, findFileNoselect,
-  homeDirectory, abbreviateFileName, pathInfo,
+  homeDirectory, abbreviateFileName, expandFileName, pathInfo,
 } from '../core/files.js';
 import { reportError } from '../core/command-loop.js';
 import { pushJump, visualRange } from '../vim/core.js';
@@ -131,14 +131,14 @@ const canUseLsp = (b) => b?.live && b.file && !b.binary && !b.customRenderer;
  * asked for explicitly, so problems are reported, a missing server is offered for install
  * and a server command can be entered.
  */
-export async function lspAttach(b = currentBuffer(), { interactive = false } = {}) {
+export async function lspAttach(b = currentBuffer(), { interactive = false, promptInstall = null } = {}) {
   if (!canUseLsp(b)) {
     if (interactive) throw userError('LSP needs a buffer visiting a file');
     return null;
   }
   if (b.lsp) return b.lsp.client;
   if (b.lspPending) return b.lspPending;
-  b.lspPending = attemptAttach(b, { interactive });
+  b.lspPending = attemptAttach(b, { interactive, promptInstall });
   try {
     return await b.lspPending;
   } finally {
@@ -156,7 +156,7 @@ async function launchesFor(server, interactive) {
   return out;
 }
 
-async function attemptAttach(b, { interactive }) {
+async function attemptAttach(b, { interactive, promptInstall = null }) {
   const servers = serversForBuffer(b);
   const notInstalled = [];
   for (const server of servers) {
@@ -203,17 +203,33 @@ async function attemptAttach(b, { interactive }) {
     return client;
   }
   if (!notInstalled.length) return interactive ? startCustomServer(b, []) : null;
-  return offerInstall(b, notInstalled, { interactive });
+  return offerInstall(b, notInstalled, { interactive, promptInstall });
 }
 
 const offered = new Set(); // servers already offered for install this session
+const mcpDeclined = new Set(); // servers declined with "Don't ask again" from an agent
 
 /** None of `b`'s servers is installed: offer to install one (lsp-auto-install). */
-async function offerInstall(b, notInstalled, { interactive }) {
+async function offerInstall(b, notInstalled, { interactive, promptInstall = null }) {
   const candidate = notInstalled.find(installable);
   const auto = getVarOr('lsp-auto-install', 'ask', b);
   if (candidate && installInProgress(candidate.name)) {
     if (interactive) message('LSP: %s is being installed; this buffer starts using it when it\'s done', candidate.name);
+    return null;
+  }
+  if (candidate && promptInstall) {
+    if (mcpDeclined.has(candidate.name) || auto === false) return null;
+    const answer = auto === true
+      ? 'install'
+      : await promptInstall(candidate, { buffer: b, mode: b.mode, installLabel: installLabel(candidate), notInstalled });
+    if (answer === 'never') {
+      mcpDeclined.add(candidate.name);
+      return null;
+    }
+    if (answer === 'install') {
+      if (!(await installAndAttach(candidate))) return null;
+      return canUseLsp(b) && !b.lsp ? attemptAttach(b, { interactive: false, promptInstall: null }) : (b.lsp?.client ?? null);
+    }
     return null;
   }
   if (candidate && (interactive || auto)) {
@@ -337,8 +353,10 @@ defineMinorMode('lsp-mode', {
 const clientsOf = (pred = () => true) => [...clients.values()].filter(pred);
 const buffersOf = (client) => [...client.docs.values()].map((d) => d.buffer).filter((x) => x.live && x.lsp?.client === client);
 
+let suppressAutoStart = 0;
+
 function maybeAutoStart(b) {
-  if (!canUseLsp(b) || b.lsp || !getVarOr('lsp-auto-start', true, b)) return;
+  if (suppressAutoStart > 0 || !canUseLsp(b) || b.lsp || !getVarOr('lsp-auto-start', true, b)) return;
   lspAttach(b).catch(reportError);
 }
 
@@ -1562,3 +1580,415 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
   'l T a': 'lsp-toggle-auto-start',
   'l T m': 'lsp-mode',
 });
+
+// ---------------------------------------------------------------------------
+// Programmatic query API (used by src/lsp/mcp.js)
+
+const LOCATION_CAPABILITY = {
+  'textDocument/definition': 'definitionProvider',
+  'textDocument/declaration': 'declarationProvider',
+  'textDocument/typeDefinition': 'typeDefinitionProvider',
+  'textDocument/implementation': 'implementationProvider',
+  'textDocument/references': 'referencesProvider',
+};
+
+const SEVERITY_MAP = { error: 1, warning: 2, info: 3, information: 3, hint: 4 };
+
+function clampPositiveInt(v, fallback) {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+function lspPositionFrom1Based(b, line, column = 1) {
+  const lineIdx = Math.max(0, Math.min(b.lineCount - 1, clampPositiveInt(line, 1) - 1));
+  const lineLen = b.lineText(lineIdx).length;
+  const colIdx = Math.max(0, Math.min(lineLen, clampPositiveInt(column, 1) - 1));
+  return toLsp(b, b.offsetAt(lineIdx, colIdx));
+}
+
+const IDENT_CHAR = /[A-Za-z0-9_$]/;
+
+/**
+ * Find the 1-based column of `symbol` in `lineText` (preferring whole-identifier matches),
+ * or null if not found.
+ */
+export function findSymbolColumnOnLine(lineText, symbol, { wholeWordOnly = false } = {}) {
+  if (!lineText || !symbol) return null;
+  const s = String(symbol);
+  let idx = lineText.indexOf(s);
+  let firstSubstring = -1;
+  while (idx !== -1) {
+    if (firstSubstring === -1) firstSubstring = idx;
+    const beforeOk = idx === 0 || !IDENT_CHAR.test(lineText[idx - 1]);
+    const afterIdx = idx + s.length;
+    const afterOk = afterIdx >= lineText.length || !IDENT_CHAR.test(lineText[afterIdx]);
+    if (beforeOk && afterOk) return idx + 1;
+    idx = lineText.indexOf(s, idx + 1);
+  }
+  return !wholeWordOnly && firstSubstring >= 0 ? firstSubstring + 1 : null;
+}
+
+/**
+ * Resolve a 0-based LSP position in `b` from 1-based `{ line, column, symbol }`.
+ * When `symbol` is given, locates it on `line` (searching ±5 nearby lines if slightly off,
+ * or the whole buffer if `line` is omitted) so callers don't have to count columns.
+ */
+export function resolveLspPosition(b, { line, column, symbol } = {}) {
+  const sym = typeof symbol === 'string' ? symbol.trim() : '';
+  const hasLine = line !== undefined && line !== null && Number.isInteger(Number(line)) && Number(line) > 0;
+  const hasCol = column !== undefined && column !== null && Number.isInteger(Number(column)) && Number(column) > 0;
+
+  if (sym) {
+    const searchLines = (lineIndices) => {
+      for (const wholeWordOnly of [true, false]) {
+        for (const li of lineIndices) {
+          const col1 = findSymbolColumnOnLine(b.lineText(li), sym, { wholeWordOnly });
+          if (col1 !== null) return toLsp(b, b.offsetAt(li, col1 - 1));
+        }
+      }
+      return null;
+    };
+    if (hasLine) {
+      const target = Math.max(0, Math.min(b.lineCount - 1, Number(line) - 1));
+      const order = [target];
+      for (let delta = 1; delta <= 5; delta++) {
+        if (target - delta >= 0) order.push(target - delta);
+        if (target + delta < b.lineCount) order.push(target + delta);
+      }
+      const found = searchLines(order);
+      if (found) return found;
+      if (hasCol) return lspPositionFrom1Based(b, line, column);
+      throw new Error(`Symbol "${sym}" not found near line ${line}${b.file ? ` in ${abbreviateFileName(b.file)}` : ''}`);
+    }
+    const allLines = Array.from({ length: b.lineCount }, (_, i) => i);
+    const found = searchLines(allLines);
+    if (found) return found;
+    throw new Error(`Symbol "${sym}" not found${b.file ? ` in ${abbreviateFileName(b.file)}` : ''}`);
+  }
+
+  if (!hasLine) throw new Error('Provide `line` (with `symbol` or `column`) or `symbol`');
+  if (hasCol) return lspPositionFrom1Based(b, line, column);
+  const lineIdx = Math.max(0, Math.min(b.lineCount - 1, Number(line) - 1));
+  const text = b.lineText(lineIdx);
+  const firstNonWs = text.search(/\S/);
+  return toLsp(b, b.offsetAt(lineIdx, firstNonWs >= 0 ? firstNonWs : 0));
+}
+
+async function waitForColdStartIndexing(client, idleMs = 1200, progressMaxMs = 3000) {
+  const start = performance.now();
+  await new Promise((r) => setTimeout(r, 250));
+  while (client.alive) {
+    const elapsed = performance.now() - start;
+    if (client.progress?.size > 0) {
+      if (elapsed >= progressMaxMs) return;
+    } else if (elapsed >= idleMs) {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+
+async function openFileForLsp(fullPath) {
+  const existing = await bufferForPath(fullPath, { create: false });
+  if (existing) return existing;
+  suppressAutoStart++;
+  try {
+    return await findFileNoselect(fullPath);
+  } finally {
+    suppressAutoStart--;
+  }
+}
+
+/**
+ * Ensure a language server is running and attached to `path` (opening it in the background
+ * without stealing focus or triggering Helm install popups).
+ */
+export async function lspEnsureForPath(path, { cwd, promptInstall = null } = {}) {
+  if (!path || typeof path !== 'string') throw new Error('path is required');
+  const fullPath = expandFileName(path, cwd || undefined);
+  const b = await openFileForLsp(fullPath);
+  if (!canUseLsp(b)) throw new Error(`${abbreviateFileName(fullPath)} cannot use LSP (binary or custom buffer)`);
+  if (b.lsp?.client?.alive) {
+    b.lsp.client.flush?.();
+    return { buffer: b, client: b.lsp.client, uri: b.lsp.uri, coldStarted: false };
+  }
+  const servers = serversForBuffer(b);
+  if (!servers.length) {
+    throw new Error(`No language server is configured for ${b.mode} (${abbreviateFileName(fullPath)})`);
+  }
+  // Check whether a matching alive server already exists for this project root.
+  let alreadyWarm = false;
+  for (const server of servers) {
+    const root = await findRoot(b, server);
+    if (root !== null && clients.get(`${server.name}\0${root}`)?.alive) {
+      alreadyWarm = true;
+      break;
+    }
+  }
+  const client = await lspAttach(b, { interactive: false, promptInstall });
+  if (!client || !b.lsp) {
+    const installing = servers.find((s) => installInProgress(s.name));
+    if (installing) {
+      throw new Error(`LSP server ${installing.name} is currently being installed; try again once installation finishes.`);
+    }
+    const names = servers.map((s) => s.name).join(', ');
+    const logErr = servers
+      .map((s) => {
+        const log = bufferList({ all: true }).find((x) => x.name === `*lsp ${s.name}*`);
+        if (!log) return null;
+        const line = log.getText().split('\n').reverse().find((l) => /failed|error/i.test(l));
+        return line ? `${s.name}: ${line.replace(/^;;\s*/, '').trim()}` : null;
+      })
+      .find(Boolean);
+    const how = manualInstructions(servers[0]);
+    throw new Error(
+      `No language server for ${b.mode} is running (${names}).`
+      + (logErr ? ` Last error — ${logErr}` : (how ? ` Install manually: ${how}` : ' It is not installed or installation was declined.')),
+    );
+  }
+  client.flush?.();
+  return { buffer: b, client, uri: b.lsp.uri, coldStarted: !alreadyWarm };
+}
+
+function relativeToRoot(path, root) {
+  if (!path) return '';
+  if (root && path.startsWith(root)) return path.slice(root.length);
+  return abbreviateFileName(path);
+}
+
+/** Query definition / declaration / typeDefinition / implementation / references at 1-based line, column/symbol. */
+export async function lspLocationsFor(path, line, column, method, { cwd, symbol, promptInstall = null, extra = {}, limit = 50 } = {}) {
+  const capability = LOCATION_CAPABILITY[method];
+  if (!capability) throw new Error(`Unsupported LSP location method: ${method}`);
+  const { buffer: b, client, uri, coldStarted } = await lspEnsureForPath(path, { cwd, promptInstall });
+  if (!client.capabilities[capability]) throw new Error(`${client.name} does not support ${method}`);
+  const position = resolveLspPosition(b, { line, column, symbol });
+  let all = normalizeLocations(await request(client, method, { textDocument: { uri }, position, ...extra }));
+  if (coldStarted && !all.length) {
+    await waitForColdStartIndexing(client);
+    all = normalizeLocations(await request(client, method, { textDocument: { uri }, position, ...extra }));
+  }
+  const cap = clampPositiveInt(limit, 50);
+  const sliced = all.slice(0, cap);
+  const texts = await locationLines(sliced);
+  const locations = sliced.map((l) => {
+    const locPath = uriToPath(l.uri) ?? l.uri;
+    const text = (texts.get(locPath)?.(l.range.start.line) ?? '').trim();
+    return {
+      path: locPath,
+      relativePath: relativeToRoot(locPath, client.root),
+      line: l.range.start.line + 1,
+      column: l.range.start.character + 1,
+      endLine: l.range.end.line + 1,
+      endColumn: l.range.end.character + 1,
+      text,
+    };
+  });
+  return {
+    server: client.name,
+    root: client.root,
+    coldStarted,
+    total: all.length,
+    truncated: all.length > cap,
+    locations,
+  };
+}
+
+/** Query hover documentation / type signature at 1-based line, column/symbol. */
+export async function lspHoverFor(path, line, column, { cwd, symbol, promptInstall = null } = {}) {
+  const { buffer: b, client, uri, coldStarted } = await lspEnsureForPath(path, { cwd, promptInstall });
+  if (!client.capabilities.hoverProvider) throw new Error(`${client.name} does not support textDocument/hover`);
+  const position = resolveLspPosition(b, { line, column, symbol });
+  let res = await request(client, 'textDocument/hover', { textDocument: { uri }, position });
+  let contents = markupToText(res?.contents).trim();
+  if (coldStarted && !contents) {
+    await waitForColdStartIndexing(client);
+    res = await request(client, 'textDocument/hover', { textDocument: { uri }, position });
+    contents = markupToText(res?.contents).trim();
+  }
+  const range = res?.range
+    ? {
+        line: res.range.start.line + 1,
+        column: res.range.start.character + 1,
+        endLine: res.range.end.line + 1,
+        endColumn: res.range.end.character + 1,
+      }
+    : null;
+  return { server: client.name, coldStarted, contents: contents || null, range };
+}
+
+/** Query document symbols for `path`. */
+export async function lspDocumentSymbolsFor(path, { cwd, promptInstall = null, limit = 200 } = {}) {
+  const { buffer: b, client, uri, coldStarted } = await lspEnsureForPath(path, { cwd, promptInstall });
+  if (!client.capabilities.documentSymbolProvider) throw new Error(`${client.name} does not support textDocument/documentSymbol`);
+  let all = flattenSymbols(await request(client, 'textDocument/documentSymbol', { textDocument: { uri } }));
+  if (coldStarted && !all.length) {
+    await waitForColdStartIndexing(client);
+    all = flattenSymbols(await request(client, 'textDocument/documentSymbol', { textDocument: { uri } }));
+  }
+  const cap = clampPositiveInt(limit, 200);
+  const symbols = all.slice(0, cap).map((s) => ({
+    name: s.name,
+    kind: SYMBOL_KINDS[s.kind] ?? String(s.kind ?? ''),
+    container: s.container || undefined,
+    detail: s.detail || undefined,
+    line: (s.range?.start?.line ?? 0) + 1,
+    column: (s.range?.start?.character ?? 0) + 1,
+    endLine: (s.range?.end?.line ?? s.range?.start?.line ?? 0) + 1,
+  }));
+  return {
+    server: client.name,
+    coldStarted,
+    path: b.file,
+    total: all.length,
+    truncated: all.length > cap,
+    symbols,
+  };
+}
+
+/** Query workspace symbols matching `query`. Uses `path` (if given) or active workspace LSP clients. */
+export async function lspWorkspaceSymbolsFor(query, { path, cwd, promptInstall = null, limit = 50 } = {}) {
+  let targetClients = [];
+  let coldStarted = false;
+  if (path) {
+    const res = await lspEnsureForPath(path, { cwd, promptInstall });
+    targetClients = [res.client];
+    coldStarted = res.coldStarted;
+  } else {
+    const normCwd = cwd ? asDirectory(cwd.replace(/\\/g, '/')) : null;
+    const alive = clientsOf((c) => c.alive && c.capabilities.workspaceSymbolProvider);
+    targetClients = normCwd
+      ? alive.filter((c) => normCwd.startsWith(c.root) || c.root.startsWith(normCwd))
+      : alive;
+    if (!targetClients.length && alive.length) targetClients = alive;
+    if (!targetClients.length) {
+      // Try attaching to an already-open file buffer in cwd.
+      const candidateBuf = bufferList({ all: true }).find((b) =>
+        canUseLsp(b) && (!normCwd || b.file.startsWith(normCwd)) && serversForBuffer(b).length > 0,
+      );
+      if (candidateBuf) {
+        const res = await lspEnsureForPath(candidateBuf.file, { cwd, promptInstall });
+        if (res.client.capabilities.workspaceSymbolProvider) {
+          targetClients = [res.client];
+          coldStarted = res.coldStarted;
+        }
+      }
+    }
+    if (!targetClients.length) {
+      throw new Error('No active language server supports workspace/symbol. Pass `path` to any source file in the project to start one.');
+    }
+  }
+  const cap = clampPositiveInt(limit, 50);
+  const queryAll = async () => {
+    const out = [];
+    for (const client of targetClients) {
+      if (!client.capabilities.workspaceSymbolProvider) continue;
+      const res = await request(client, 'workspace/symbol', { query: String(query ?? '') }).catch(() => []);
+      for (const s of res ?? []) {
+        const uri = s.location?.uri;
+        if (!uri) continue;
+        const locPath = uriToPath(uri) ?? uri;
+        const range = s.location?.range ?? { start: { line: 0, character: 0 } };
+        out.push({
+          server: client.name,
+          name: s.name,
+          kind: SYMBOL_KINDS[s.kind] ?? String(s.kind ?? ''),
+          container: s.containerName || undefined,
+          path: locPath,
+          relativePath: relativeToRoot(locPath, client.root),
+          line: range.start.line + 1,
+          column: range.start.character + 1,
+        });
+      }
+    }
+    return out;
+  };
+  let all = await queryAll();
+  if (coldStarted && !all.length && targetClients[0]) {
+    await waitForColdStartIndexing(targetClients[0]);
+    all = await queryAll();
+  }
+  return {
+    servers: targetClients.map((c) => c.name),
+    coldStarted,
+    total: all.length,
+    truncated: all.length > cap,
+    symbols: all.slice(0, cap),
+  };
+}
+
+function parseMaxSeverity(severity) {
+  if (severity === undefined || severity === null || severity === '') return 4;
+  if (typeof severity === 'number') return severity;
+  const key = String(severity).toLowerCase();
+  if (key in SEVERITY_MAP) return SEVERITY_MAP[key];
+  const n = Number(key);
+  return Number.isFinite(n) ? n : 4;
+}
+
+function formatDiagnostic(d, path, root) {
+  return {
+    path,
+    relativePath: relativeToRoot(path, root),
+    line: (d.range?.start?.line ?? 0) + 1,
+    column: (d.range?.start?.character ?? 0) + 1,
+    endLine: (d.range?.end?.line ?? d.range?.start?.line ?? 0) + 1,
+    endColumn: (d.range?.end?.character ?? d.range?.start?.character ?? 0) + 1,
+    severity: SEVERITIES[d.severity ?? 1] ?? 'error',
+    source: d.source || undefined,
+    code: d.code !== undefined && d.code !== null ? String(d.code) : undefined,
+    message: String(d.message ?? ''),
+  };
+}
+
+async function waitForDiagnostics(client, uri, prevGen, maxMs = 1500) {
+  const deadline = performance.now() + maxMs;
+  while (performance.now() < deadline) {
+    if (diagGeneration !== prevGen || client.diagnostics.has(uri)) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** Return LSP diagnostics for one `path` (starting/attaching LSP as needed) or all active clients. */
+export async function lspDiagnosticsFor({ path, cwd, severity, limit = 100, promptInstall = null } = {}) {
+  const maxSev = parseMaxSeverity(severity);
+  const cap = clampPositiveInt(limit, 100);
+  if (path) {
+    const prevGen = diagGeneration;
+    const { buffer: b, client, uri, coldStarted } = await lspEnsureForPath(path, { cwd, promptInstall });
+    if (coldStarted && !client.diagnostics.has(uri)) await waitForDiagnostics(client, uri, prevGen);
+    const list = (client.diagnostics.get(uri) ?? []).filter((d) => (d.severity ?? 1) <= maxSev);
+    const sorted = [...list].sort((a, x) => (a.range?.start?.line ?? 0) - (x.range?.start?.line ?? 0) || (a.severity ?? 1) - (x.severity ?? 1));
+    return {
+      server: client.name,
+      coldStarted,
+      path: b.file,
+      total: sorted.length,
+      truncated: sorted.length > cap,
+      diagnostics: sorted.slice(0, cap).map((d) => formatDiagnostic(d, b.file, client.root)),
+    };
+  }
+  const normCwd = cwd ? asDirectory(cwd.replace(/\\/g, '/')) : null;
+  const alive = clientsOf((c) => c.alive);
+  const filtered = normCwd
+    ? alive.filter((c) => normCwd.startsWith(c.root) || c.root.startsWith(normCwd))
+    : alive;
+  const targetClients = filtered.length ? filtered : alive;
+  const all = [];
+  for (const client of targetClients) {
+    for (const [uri, list] of client.diagnostics.entries()) {
+      const p = uriToPath(uri) ?? uri;
+      if (normCwd && !p.startsWith(normCwd)) continue;
+      for (const d of list) {
+        if ((d.severity ?? 1) <= maxSev) all.push(formatDiagnostic(d, p, client.root));
+      }
+    }
+  }
+  all.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line || a.column - b.column);
+  return {
+    servers: targetClients.map((c) => c.name),
+    total: all.length,
+    truncated: all.length > cap,
+    diagnostics: all.slice(0, cap),
+  };
+}

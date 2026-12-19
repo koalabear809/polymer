@@ -22,7 +22,13 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(600);
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum McpEvent {
     /// A request for the frontend to answer with mcp_respond(id, ...).
-    Request { id: u64, method: String, params: Value },
+    Request {
+        id: u64,
+        method: String,
+        params: Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent_buffer: Option<String>,
+    },
 }
 
 #[derive(Serialize, Clone)]
@@ -55,12 +61,12 @@ fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
 }
 
 /// Ask the frontend; wait for its answer (it may need to ask the user, so be patient).
-fn forward(shared: &Shared, method: &str, params: Value) -> Result<Value, String> {
+fn forward(shared: &Shared, method: &str, params: Value, agent_buffer: Option<String>) -> Result<Value, String> {
     let id = shared.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let (tx, rx) = channel();
     shared.pending.lock().unwrap().insert(id, tx);
     let sent = match shared.channel.lock().unwrap().as_ref() {
-        Some(c) => c.send(McpEvent::Request { id, method: method.into(), params }).is_ok(),
+        Some(c) => c.send(McpEvent::Request { id, method: method.into(), params, agent_buffer }).is_ok(),
         None => false,
     };
     if !sent {
@@ -72,7 +78,7 @@ fn forward(shared: &Shared, method: &str, params: Value) -> Result<Value, String
     out
 }
 
-fn handle_message(shared: &Shared, msg: &Value) -> Option<Value> {
+fn handle_message(shared: &Shared, msg: &Value, agent_buffer: Option<&str>) -> Option<Value> {
     let method = msg.get("method").and_then(Value::as_str)?;
     let id = msg.get("id").cloned();
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
@@ -82,10 +88,10 @@ fn handle_message(shared: &Shared, msg: &Value) -> Option<Value> {
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "polymer", "title": "Polymer editor", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Tools for the user's Polymer editor: see their open buffers (including unsaved edits), cursor and selection, open files for them to look at, and run editor commands they allow. For questions about configuring Polymer (e.g. letting eval_js run without asking), search its options with list_options / describe_option; options are set with setq('name', value) in ~/.polymer/init.js.",
+            "instructions": "Tools for the user's Polymer editor: inspect open buffers (including unsaved edits), cursor and selection, open files, run allowed editor commands, and query language servers (LSP). For code analysis in typed or multi-file repos, prefer lsp_definition, lsp_references, and lsp_hover over text grep when tracing definitions, call sites, or types (pass `symbol` + `line` so you don't need to count columns); use lsp_symbols to outline large files or search workspace symbols; use lsp_diagnostics after edits to check compiler/type errors quickly. LSP servers start automatically on demand when you pass `path`. For Polymer configuration questions, search options with list_options / describe_option; options are set with setq('name', value) in ~/.polymer/init.js.",
         })),
         "ping" => Ok(json!({})),
-        "tools/list" | "tools/call" => forward(shared, method, params).and_then(|answer| {
+        "tools/list" | "tools/call" => forward(shared, method, params, agent_buffer.map(str::to_string)).and_then(|answer| {
             if let Some(err) = answer.get("error") {
                 Err(err.get("message").and_then(Value::as_str).unwrap_or("error").to_string())
             } else {
@@ -130,6 +136,11 @@ fn handle_http(shared: Arc<Shared>, mut req: tiny_http::Request) {
         // No server-initiated stream; allowed by the spec.
         _ => return respond(req, 405, None),
     }
+    let agent_buffer = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("X-Polymer-Agent-Buffer"))
+        .map(|h| h.value.as_str().to_string());
     let mut body = String::new();
     if req.as_reader().read_to_string(&mut body).is_err() {
         return respond(req, 400, Some(rpc_error(&Value::Null, -32700, "Unreadable body")));
@@ -139,8 +150,8 @@ fn handle_http(shared: Arc<Shared>, mut req: tiny_http::Request) {
         Err(_) => return respond(req, 400, Some(rpc_error(&Value::Null, -32700, "Parse error"))),
     };
     let replies: Vec<Value> = match &parsed {
-        Value::Array(msgs) => msgs.iter().filter_map(|m| handle_message(&shared, m)).collect(),
-        m => handle_message(&shared, m).into_iter().collect(),
+        Value::Array(msgs) => msgs.iter().filter_map(|m| handle_message(&shared, m, agent_buffer.as_deref())).collect(),
+        m => handle_message(&shared, m, agent_buffer.as_deref()).into_iter().collect(),
     };
     match (parsed.is_array(), replies.len()) {
         (_, 0) => respond(req, 202, None),
@@ -201,25 +212,25 @@ mod tests {
     #[test]
     fn initialize_and_ping_are_answered_locally() {
         let s = shared();
-        let r = handle_message(&s, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();
+        let r = handle_message(&s, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }), None).unwrap();
         assert_eq!(r["result"]["protocolVersion"], "2025-03-26");
         assert!(r["result"]["capabilities"]["tools"].is_object());
-        let r = handle_message(&s, &json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" })).unwrap();
+        let r = handle_message(&s, &json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }), None).unwrap();
         assert_eq!(r["result"], json!({}));
     }
 
     #[test]
     fn notifications_get_no_reply_and_unknown_methods_error() {
         let s = shared();
-        assert!(handle_message(&s, &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).is_none());
-        let r = handle_message(&s, &json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" })).unwrap();
+        assert!(handle_message(&s, &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), None).is_none());
+        let r = handle_message(&s, &json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }), None).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }
 
     #[test]
     fn tool_calls_without_a_frontend_fail_cleanly() {
         let s = shared();
-        let r = handle_message(&s, &json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" })).unwrap();
+        let r = handle_message(&s, &json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" }), Some("*Antigravity: polymer*")).unwrap();
         assert!(r["error"]["message"].as_str().unwrap().contains("not ready"));
     }
 
