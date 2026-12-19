@@ -898,41 +898,49 @@ function captureScrollAnchors(b) {
   for (const win of windowList()) {
     if (win.buffer !== b || !win.bodyEl?.clientHeight) continue;
     const body = win.bodyEl;
+    const capturedScrollTop = body.scrollTop;
     const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight);
-    const atBottom = maxScroll > 0 && maxScroll - body.scrollTop <= 4;
+    const atBottom = maxScroll > 0 && maxScroll - capturedScrollTop <= 4;
     if (atBottom) {
-      anchors.push({ win, atBottom: true });
+      anchors.push({ win, atBottom: true, capturedScrollTop });
       continue;
     }
     let topLine = -1;
     let topOffset = 0;
+    let bestTop = Infinity;
     if (win.lineEls?.size) {
-      let bestTop = Infinity;
       for (const [line, el] of win.lineEls) {
         const bottom = el.offsetTop + el.offsetHeight;
-        if (bottom > body.scrollTop + 0.5 && el.offsetTop < bestTop) {
+        if (bottom > capturedScrollTop + 0.5 && el.offsetTop < bestTop) {
           bestTop = el.offsetTop;
           topLine = line;
-          topOffset = el.offsetTop - body.scrollTop;
+          topOffset = el.offsetTop - capturedScrollTop;
         }
       }
     }
     if (topLine < 0) {
       const { lh } = viewMetrics(b);
-      topLine = Math.max(0, Math.min(b.lineCount - 1, Math.floor(body.scrollTop / (lh || 20))));
+      topLine = Math.max(0, Math.min(b.lineCount - 1, Math.floor(capturedScrollTop / (lh || 20))));
     }
-    anchors.push({ win, atBottom: false, anchor: captureLineAnchor(b, topLine), pixelOffset: topOffset });
+    anchors.push({
+      win,
+      atBottom: false,
+      anchor: captureLineAnchor(b, topLine),
+      pixelOffset: topOffset,
+      capturedElTop: bestTop === Infinity ? null : bestTop,
+      capturedScrollTop,
+    });
   }
   return anchors;
 }
 
 /** Set win.pendingScrollAnchor synchronously so view.js restores scroll in the same frame without jumping to point. */
 function applyScrollAnchors(b, anchors) {
-  for (const { win, atBottom, anchor, pixelOffset } of anchors) {
+  for (const { win, atBottom, anchor, pixelOffset, capturedElTop, capturedScrollTop } of anchors) {
     if (win.buffer !== b) continue;
     win.pendingScrollAnchor = atBottom
-      ? { atBottom: true }
-      : { atBottom: false, line: resolveLineAnchor(b, anchor), pixelOffset };
+      ? { atBottom: true, capturedScrollTop }
+      : { atBottom: false, line: resolveLineAnchor(b, anchor), pixelOffset, capturedElTop, capturedScrollTop };
   }
 }
 

@@ -128,8 +128,12 @@ export function createView(win, onScroll) {
     win.scrollTop = body.scrollTop;
     win.scrollLeft = body.scrollLeft;
     const byUser = pointerDown || performance.now() - userInputAt < 500; // smooth scrolling runs on
-    if (!win.programmaticScroll && byUser) win.userScrolled = true;
-    win.programmaticScroll = false;
+    const matchedTop = win.programmaticScrollTop !== undefined && Math.abs(body.scrollTop - win.programmaticScrollTop) < 1.5;
+    const matchedLeft = win.programmaticScrollLeft !== undefined && Math.abs(body.scrollLeft - win.programmaticScrollLeft) < 1.5;
+    const isProgrammatic = matchedTop || matchedLeft;
+    if (!isProgrammatic && byUser) win.userScrolled = true;
+    win.programmaticScrollTop = undefined;
+    win.programmaticScrollLeft = undefined;
     onScroll();
   });
   if (typeof ResizeObserver !== 'undefined') {
@@ -745,7 +749,7 @@ function setScroll(win, top, left) {
   if (top !== undefined) {
     top = Math.max(0, Math.min(top, g.maxTop));
     if (Math.abs(g.scrollTop - top) >= 1) {
-      win.programmaticScroll = true;
+      win.programmaticScrollTop = top;
       body.scrollTop = top;
       g.scrollTop = top;
     }
@@ -753,7 +757,7 @@ function setScroll(win, top, left) {
   if (left !== undefined) {
     left = Math.max(0, Math.min(left, g.maxLeft));
     if (Math.abs(g.scrollLeft - left) >= 1) {
-      win.programmaticScroll = true;
+      win.programmaticScrollLeft = left;
       body.scrollLeft = left;
       g.scrollLeft = left;
     }
@@ -794,6 +798,25 @@ function leaveCustom(win) {
   win.bodyEl.style.overflow = '';
   forgetStyles(win.bodyEl, win.spacerEl, win.linesEl);
   win.renderKey = null;
+}
+
+/** Compute the new scrollTop for a pending wrapped-mode scroll anchor, or null to leave scrollTop alone. */
+export function resolveScrollAnchor(anchor, { scrollTop, maxTop, elOffsetTop, userScrolled }) {
+  if (anchor.atBottom) {
+    // If the user scrolled up between anchor capture and redisplay, don't yank them back down.
+    const movedUp = anchor.capturedScrollTop !== undefined
+      ? scrollTop < Math.min(anchor.capturedScrollTop, maxTop) - 1
+      : userScrolled;
+    return movedUp ? null : Math.max(0, maxTop);
+  }
+  if (elOffsetTop == null) return null;
+  if (anchor.capturedElTop != null) {
+    // Shift only by how much the anchored line itself moved (so tail appends and active scrolling never fight).
+    const elShift = elOffsetTop - anchor.capturedElTop;
+    return Math.abs(elShift) >= 1 ? Math.max(0, Math.min(scrollTop + elShift, maxTop)) : null;
+  }
+  if (userScrolled) return null;
+  return Math.max(0, Math.min(elOffsetTop - anchor.pixelOffset, maxTop));
 }
 
 /**
@@ -1014,14 +1037,14 @@ export function renderView(win, selected, point) {
       const anchor = win.pendingScrollAnchor;
       if (anchor) {
         win.pendingScrollAnchor = null;
-        let target;
-        if (anchor.atBottom) {
-          target = Math.max(0, g.maxTop);
-        } else {
-          const el = win.lineEls?.get(anchor.line);
-          target = el ? Math.max(0, Math.min(el.offsetTop - anchor.pixelOffset, g.maxTop)) : g.scrollTop;
-        }
-        setScroll(win, target, undefined);
+        const el = anchor.atBottom ? null : win.lineEls?.get(anchor.line);
+        const target = resolveScrollAnchor(anchor, {
+          scrollTop: g.scrollTop,
+          maxTop: g.maxTop,
+          elOffsetTop: el ? el.offsetTop : null,
+          userScrolled,
+        });
+        if (target !== null) setScroll(win, target, undefined);
       } else {
         const reflowed = !userScrolled && win.cursorWasVisible && contentH !== win.lastContentH;
         const follow = cursorMoved || (win.cursorWasVisible && (sizeChanged || reflowed));
