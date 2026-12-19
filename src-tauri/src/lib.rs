@@ -1,3 +1,4 @@
+mod app_host;
 mod browser;
 #[cfg(any(target_os = "macos", test))]
 mod browser_keys;
@@ -88,7 +89,12 @@ pub fn run() {
         .manage(net::Connections::default())
         .plugin(tauri_plugin_process::init())
         .manage(mcp::McpServer::default())
+        .manage(app_host::AppHost::default())
         .manage(clipboard::ClipboardState::default())
+        .register_uri_scheme_protocol("polymer-app", |ctx, request| {
+            let host = ctx.app_handle().state::<app_host::AppHost>();
+            app_host::handle_protocol_request(&host, request.uri().path())
+        })
         .invoke_handler(editor_only(Box::new(tauri::generate_handler![
             app_info,
             quit_app,
@@ -111,6 +117,9 @@ pub fn run() {
             process::run_process,
             mcp::mcp_start,
             mcp::mcp_respond,
+            app_host::app_register,
+            app_host::app_update,
+            app_host::app_remove,
             process::proc_spawn,
             process::proc_write,
             process::proc_kill,

@@ -518,6 +518,10 @@ function onWindowMouseDown(w, e) {
     }
     return;
   }
+  // Inline embedded widgets (e.g. interactive HTML apps in agent buffers) handle their own events.
+  if (inBody && !onScrollbar && e.target?.closest?.('.line-embeds')) {
+    return;
+  }
   // A click in the gutter's sign column (toggles a breakpoint, say) doesn't move point.
   if (inBody && !onScrollbar && eventInSignColumn(w, e)) {
     e.preventDefault();

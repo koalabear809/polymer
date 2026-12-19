@@ -3,6 +3,8 @@
 import { defineBufferSerializer } from '../persp/persp.js';
 import { openAgent } from './agent.js';
 import './sidebar.js';
+import './apps.js';
+import './apps-mcp.js';
 
 // Agent buffers come back with their perspective as a fresh session in the same directory.
 defineBufferSerializer('agent', {

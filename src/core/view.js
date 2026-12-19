@@ -207,6 +207,7 @@ function lineDecorations(buf, line, start, text) {
   const virtual = [];  // { at, text, face, before }
   const lineFaces = [];
   const images = [];    // { src, alt }: pictures shown below the line
+  const embeds = [];    // { key, build, update }: live DOM widgets shown below the line (e.g. HTML apps)
   let sign = null;      // { text, face, priority }: shown in the sign column
   const graphics = [];  // { svg, at }: drawings over the line's text (see renderLineText)
   let tableRow = null;  // { cols, gridTemplate, maxWidth }: structured table row rendered as CSS grid
@@ -235,6 +236,7 @@ function lineDecorations(buf, line, start, text) {
           if (x.sign !== undefined && (!sign || (x.priority ?? 0) >= sign.priority)) sign = { text: String(x.sign), face: x.signFace ?? '', priority: x.priority ?? 0 };
           if (x.lineFace) lineFaces.push(x.lineFace);
         } else if (x.image) images.push(x.image);
+        else if (x.embed) embeds.push(x.embed);
         // { tableRow: { cols, gridTemplate, maxWidth } }: render this line's cells as a CSS grid row.
         else if (x.tableRow) tableRow = x.tableRow;
         // { svg: '<svg ...>', at }: a drawing laid over the text from column `at` (default 0),
@@ -248,7 +250,7 @@ function lineDecorations(buf, line, start, text) {
       console.error('decorator failed:', e);
     }
   }
-  return { decos, virtual, lineFaces, images, graphics, sign, tableRow };
+  return { decos, virtual, lineFaces, images, embeds, graphics, sign, tableRow };
 }
 
 function virtualSpan(v) {
@@ -360,8 +362,8 @@ function renderLineText(text, decos, virtual, graphics = [], tableRow = null) {
 /** Everything a rendered line shows (text, decorations, gutter), without building it. */
 function lineData(buf, line, opts) {
   const text = buf.lineText(line);
-  const { decos, virtual, lineFaces, images, graphics, sign, tableRow } = lineDecorations(buf, line, buf.lineStart(line), text);
-  return { line, text, decos, virtual, lineFaces, images, graphics, sign: opts.signChars ? sign : null, tableRow, ...lineChrome(line, opts) };
+  const { decos, virtual, lineFaces, images, embeds, graphics, sign, tableRow } = lineDecorations(buf, line, buf.lineStart(line), text);
+  return { line, text, decos, virtual, lineFaces, images, embeds, graphics, sign: opts.signChars ? sign : null, tableRow, ...lineChrome(line, opts) };
 }
 
 /** The parts of a line that depend on where the cursor is (see patchLine). */
@@ -382,9 +384,9 @@ function lineChrome(line, { numberChars, gutterPx, numbers, pointLine, hl }) {
  * part of it: patchLine updates those in place, so moving the cursor rebuilds nothing.
  */
 const lineSignature = (d) => JSON.stringify([
-  d.text, d.decos, d.virtual, d.lineFaces, d.images.map((im) => im.src), d.graphics, d.sign && [d.sign.text, d.sign.face],
+  d.text, d.decos, d.virtual, d.lineFaces, d.images.map((im) => im.src), d.embeds.map((em) => em.key), d.graphics, d.sign && [d.sign.text, d.sign.face],
   d.tableRow ?? null,
-  d.images.length ? [d.line, d.gutterPx] : null, // the image block's indent and cache keys use them
+  d.images.length ? [d.line, d.gutterPx] : (d.embeds.length ? [d.gutterPx] : null), // embeds don't depend on line number
 ]);
 
 /** Update the parts of a line element that follow the cursor: line number and highlight. */
@@ -420,6 +422,10 @@ function buildLine(d, win, wrapped) {
   if (wrapped && d.images.length) {
     el.classList.add('has-images');
     el.appendChild(imageBlock(win, d.images, d.gutterPx, d.line));
+  }
+  if (wrapped && d.embeds.length) {
+    el.classList.add('has-embeds');
+    el.appendChild(embedBlock(win, d.embeds, d.gutterPx));
   }
   patchLine(el, d);
   return el;
@@ -579,6 +585,43 @@ function imageBlock(win, images, gutterPx, line) {
   box.dataset.virtual = '1';
   images.forEach((im, k) => box.appendChild(imageElement(win, im, `${line}:${k}:${im.src}`)));
   return box;
+}
+
+// Live embedded widgets (interactive HTML apps, ...) below a line in soft-wrapped buffers.
+// Elements are cached per window by key so redraws keep iframes mounted without reloading.
+const embedCaches = new WeakMap(); // window -> Map(key -> { el, destroy? })
+
+function embedBlock(win, embeds, gutterPx) {
+  let cache = embedCaches.get(win);
+  if (!cache) embedCaches.set(win, (cache = new Map()));
+  const box = document.createElement('div');
+  box.className = 'line-embeds';
+  box.style.paddingLeft = `${gutterPx}px`;
+  box.dataset.virtual = '1';
+  for (const em of embeds) {
+    let entry = cache.get(em.key);
+    if (!entry) {
+      const el = em.build(win);
+      entry = { el, destroy: em.destroy ?? null };
+      cache.set(em.key, entry);
+    } else {
+      em.update?.(entry.el, win);
+    }
+    box.appendChild(entry.el);
+  }
+  return box;
+}
+
+/** Remove a cached embed widget from the given windows (called when an app is destroyed). */
+export function disposeEmbed(key, windows = []) {
+  for (const win of windows) {
+    const cache = embedCaches.get(win);
+    const entry = cache?.get(key);
+    if (!entry) continue;
+    try { entry.destroy?.(entry.el, win); } catch { /* ignore */ }
+    entry.el.remove();
+    cache.delete(key);
+  }
 }
 
 // ---------------------------------------------------------------------------

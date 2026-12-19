@@ -31,6 +31,7 @@ import { viewMetrics, fillColumnLimit, gutterPixels, textScale, invalidateAllVie
 import { scheduleRedisplay } from '../core/redisplay.js';
 import { highlightSnippet, snippetGeneration } from '../syntax/treesit.js';
 import { renderMarkdown } from './markdown.js';
+import { buildAppEmbed, openAgentAppStandalone, disposeAllAgentApps } from './apps.js';
 import { imageMimeType } from '../commands/image.js';
 import { toBase64 } from '../core/clipboard.js';
 import { openExternal } from '../core/open-external.js';
@@ -237,11 +238,12 @@ function promptDecos(a) {
 const promptWidth = (a) => PROMPT.length + (a?.busy ? SPINNER_COLUMNS : 0);
 const SPINNER_COLUMNS = 2; // .agent-spinner's width in style.css
 
-/** Thinking sections and tool calls fold under a one-line header (TAB toggles them). */
+/** Thinking sections, tool calls, and inline HTML apps fold under a one-line header (TAB toggles them). */
 const isCommand = (item) => item?.type === 'tool' && item.kind === 'execute';
-const isFoldable = (item) => item?.type === 'thought' || item?.type === 'tool';
+const isFoldable = (item) => item?.type === 'thought' || item?.type === 'tool' || item?.type === 'app';
 function isCollapsed(b, item) {
   if (item.collapsed !== undefined) return item.collapsed;
+  if (item.type === 'app') return !!item.app?.collapsed;
   return getVarOr(item.type === 'thought' ? 'agent-thoughts-collapsed' : 'agent-tools-collapsed', true, b);
 }
 
@@ -642,7 +644,7 @@ function render(b) {
   const wrapAt = wrapWidth(b);
   const lines = [];
   const meta = []; // per line: { decos, lineFace, item, images }
-  const push = (text, { images, ...extra } = {}) => {
+  const push = (text, { images, embeds, ...extra } = {}) => {
     const segs = extra.table?.ui ? [{ text, start: 0, end: text.length, indent: 0 }] : wrapSegments(text, wrapAt);
     segs.forEach((seg, k) => {
       const decos = extra.decos?.flatMap((d) => {
@@ -653,6 +655,7 @@ function render(b) {
       lines.push(seg.text);
       const m = decos ? { ...extra, decos } : { ...extra };
       if (images?.length && k === segs.length - 1) m.images = images; // pictures go under the last row
+      if (embeds?.length && k === segs.length - 1) m.embeds = embeds; // embedded apps go under the last row
       if (m.table && segs.length > 1) delete m.table;
       meta.push(m);
     });
@@ -783,6 +786,26 @@ function render(b) {
         const icon = PLAN_ICON[e.status] ?? '○';
         push(`    ${icon} ${e.content}`, { decos: [{ from: 4, to: 5, face: `agent-status-${e.status}` }, ...(e.status === 'completed' ? [{ from: 6, to: 6 + e.content.length, face: 'agent-done' }] : [])], item });
       }
+    } else if (item.type === 'app' && item.app && !item.app.dead) {
+      const app = item.app;
+      const collapsed = isCollapsed(b, item);
+      const marker = collapsed ? '▸' : '▾';
+      const label = 'App';
+      const standaloneHint = app.standaloneBuf?.live ? '  [open in buffer]' : '';
+      const head = `${marker} ${label}  `;
+      const line = `${head}${app.title}${standaloneHint}`;
+      const embeds = collapsed ? [] : [buildAppEmbed(app, { onToggle: () => toggleFold(b, item) })];
+      push(line, {
+        item,
+        lineFace: 'agent-app-line',
+        ...(embeds.length ? { embeds } : {}),
+        decos: [
+          { from: 0, to: 1, face: 'agent-fold' },
+          { from: 2, to: 2 + label.length, face: 'agent-tool' },
+          { from: head.length, to: head.length + app.title.length, face: 'agent-command' },
+          ...(standaloneHint ? [{ from: line.length - standaloneHint.length, to: line.length, face: 'agent-dim' }] : []),
+        ],
+      });
     } else if (item.type === 'command-output') {
       indentAll(item.text, '', 'agent-output', item);
     } else if (item.type === 'info' || item.type === 'error') {
@@ -1584,7 +1607,10 @@ export async function openAgent({ name = getVarOr('agent-default', 'claude-code'
     tokens: { input: 0, output: 0 }, // Token usage tracking
     attachments: [], nextImage: 1, // pasted images waiting to be sent: [{ n, mimeType, data }]
     imageObjs: new Set(), fileImages: new Map(), // blob URLs to free (see releaseImages)
+    apps: [],
+    redrawNow: null,
   };
+  b.agent.redrawNow = () => scheduleRedraw(b);
   b.mixedFonts = true;
   b.onPasteImage = (image) => attachImage(b, image);
   b.onDropFiles = (paths) => dropFiles(b, paths);
@@ -1599,12 +1625,13 @@ export async function openAgent({ name = getVarOr('agent-default', 'claude-code'
     }
     const m = buf.agent?.meta?.[line];
     if (!m) return [];
-    if (!m.lineFace && !m.images && buf.lineText(line) === '') return [{ lineFace: 'agent-gap' }]; // a shorter blank line
+    if (!m.lineFace && !m.images && !m.embeds && buf.lineText(line) === '') return [{ lineFace: 'agent-gap' }]; // a shorter blank line
     return [
       ...(m.decos ?? []),
       ...(m.lineFace ? [{ lineFace: m.lineFace }] : []),
       ...(m.table?.ui ? [{ tableRow: { cols: m.table.cols, gridTemplate: m.table.gridTemplate, maxWidth: m.table.maxWidth } }] : []),
       ...(m.images ?? []).map((image) => ({ image })),
+      ...(m.embeds ?? []).map((embed) => ({ embed })),
     ];
   });
   redraw(b);
@@ -2130,6 +2157,7 @@ defcommand('agent-return', { doc: 'RET: send when in the input; on a link or too
   const m = b.agent.meta[b.lineAt()];
   const item = m?.item;
   if (item?.type === 'thought') return call('agent-toggle-thought');
+  if (item?.type === 'app' && item.app && !item.app.dead) return openAgentAppStandalone(item.app, { otherWindow: true });
   const col = b.posAt(b.point.pos).col;
   const link = m?.decos?.find((d) => d.url && d.from <= col && col < d.to);
   if (link) return openAgentLink(b, link.url);
@@ -2166,6 +2194,7 @@ defcommand('agent-toggle-thought', { doc: 'Expand or collapse the thinking or co
 
 function toggleFold(b, item) {
   item.collapsed = !isCollapsed(b, item);
+  if (item.type === 'app' && item.app) item.app.collapsed = item.collapsed;
   redrawAt(b, item);
 }
 
@@ -2549,6 +2578,7 @@ defcommand('agent-new-session', { doc: 'Start a fresh conversation in this buffe
   await saveTranscript(b).catch(() => {});
   b.agent.transcript = null; // the next conversation gets its own file
   releaseImages(b.agent);
+  disposeAllAgentApps(b);
   b.agent.items = [];
   b.agent.attachments = [];
   b.agent.tokens = { input: 0, output: 0 };
@@ -2631,6 +2661,7 @@ addHook('kill-buffer-hook', function agentStop(b) {
   if (!b.agent) return;
   saveTranscript(b).catch(() => {});
   if (b.agent.client) b.agent.client.kill();
+  disposeAllAgentApps(b);
   releaseImages(b.agent);
 });
 
@@ -2685,6 +2716,8 @@ export function transcriptMarkdown(b) {
       out.push('### Plan', '', ...item.entries.map((e) => `- [${e.status === 'completed' ? 'x' : ' '}] ${e.content}${e.status === 'in_progress' ? ' _(in progress)_' : ''}`), '');
     } else if (item.type === 'command-output') {
       out.push(fence(item.text), '');
+    } else if (item.type === 'app' && item.app) {
+      out.push(`_[interactive app: ${item.app.title} (${item.app.id})]_`, '');
     } else if (item.type === 'info' || item.type === 'error') {
       out.push(`_${item.text}_`, '');
     }
