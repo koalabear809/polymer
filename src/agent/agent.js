@@ -803,15 +803,33 @@ function onUpdate(b, { update }) {
   scheduleTranscriptSave(b);
 }
 
+/** Extract the tool name if this ACP tool call targets Polymer's own MCP server. */
+export function polymerMcpTool(toolCall, tool) {
+  const title = toolCall?.title ?? tool?.title ?? '';
+  if (title.startsWith('mcp__polymer__')) return title.slice('mcp__polymer__'.length);
+  // Antigravity (agy acp) titles MCP calls "MCP Tool <name>" and passes ServerName/ToolName in rawInput.
+  for (const raw of [toolCall?.rawInput, tool?.rawInput]) {
+    const server = raw?.ServerName ?? raw?.serverName;
+    const name = raw?.ToolName ?? raw?.toolName;
+    if (server === 'polymer' && typeof name === 'string') return name;
+  }
+  return null;
+}
+
 async function requestPermission(b, params) {
   const { toolCall, options } = params;
   const title = toolCall?.title ?? 'the tool call';
   const tool = b.agent.items.find((x) => x.type === 'tool' && x.id === toolCall?.toolCallId);
   if (tool && toolCall) Object.assign(tool, Object.fromEntries(Object.entries(toolCall).filter(([, v]) => v !== undefined && v !== null)));
   scheduleRedraw(b);
-  // With mcp-allow-eval set to true, the editor's own eval_js tool needs no confirmation.
-  // (Claude Code titles MCP tool calls with the tool's full name.)
-  if ((toolCall?.title ?? tool?.title) === 'mcp__polymer__eval_js' && getVarOr('mcp-allow-eval', 'ask') === true) {
+  // Skip agent permission prompts for Polymer's own MCP server tools when allowed in init.js:
+  //   - eval_js follows mcp-allow-eval === true
+  //   - all other polymer MCP tools follow mcp-allow-all-commands === true
+  const mcpTool = polymerMcpTool(toolCall, tool);
+  const autoAllow = mcpTool === 'eval_js'
+    ? getVarOr('mcp-allow-eval', 'ask') === true
+    : mcpTool !== null && getVarOr('mcp-allow-all-commands', false) === true;
+  if (autoAllow) {
     const allow = options.find((o) => o.kind === 'allow_once') ?? options.find((o) => o.kind === 'allow_always');
     if (allow) return { outcome: { outcome: 'selected', optionId: allow.optionId } };
   }

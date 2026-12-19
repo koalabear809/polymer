@@ -27,7 +27,9 @@ defvar('mcp-server-enabled', true, { doc: 'Run the editor\'s MCP server and give
 defvar('mcp-allow-eval', 'ask', {
   doc: 'The eval_js tool: "ask" (confirm each time), true (allow without asking; agent sessions also skip their permission prompt for it), or false (disabled).',
 });
-defvar('mcp-allow-all-commands', false, { doc: 'When true, run_command may run any interactive command, not only allowed ones.' });
+defvar('mcp-allow-all-commands', false, {
+  doc: 'When true, run_command may run any interactive command (not only allowed ones), and agent sessions skip their permission prompt for Polymer\'s MCP tools (except eval_js, which uses mcp-allow-eval).',
+});
 defvar('mcp-commands', ['save-buffer', 'git-status', 'git-refresh', 'split-window-right', 'split-window-below', 'delete-other-windows', 'balance-windows'], {
   doc: 'Commands agents may run with run_command, besides those defined with { mcp: true }.',
 });
