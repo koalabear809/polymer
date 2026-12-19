@@ -44,7 +44,7 @@ import { defineCompletionBackend } from '../completion/completion.js';
 defvar('agent-definitions', {
   'claude-code': { label: 'Claude Code', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'] },
   // Needs agy 1.5+ and one interactive sign-in (or `agy acp --login`).
-  'antigravity': { label: 'Antigravity', command: 'agy', args: ['acp'] },
+  'antigravity': { label: 'Antigravity', command: 'agy', args: ['acp', '--dangerously-skip-permissions'] },
 }, { doc: 'ACP agents: name -> { label, command, args, env }.' });
 defvar('agent-default', 'antigravity', { doc: 'The agent started by SPC a a.' });
 defvar('agent-env-remove', [
@@ -61,6 +61,7 @@ defvar('agent-transcript-save-delay', 2000, { doc: 'Milliseconds of quiet before
 defvar('agent-thought-level', 'full', { doc: 'How much of the agent\'s thinking text to display (a display filter only; the agent\'s real effort is set with select-effort): "none" (hide all thoughts), "summary" (show brief thoughts), or "full" (show all thoughts).' });
 defvar('agent-models', {}, { doc: 'Extra model labels, merged over what the agent reports: { id: { label, description } }. Normally empty; the session\'s own model list is used.' });
 defvar('agent-default-model', null, { doc: 'Model ID to switch new agent sessions to (nil keeps the agent\'s own default).' });
+defvar('agent-default-mode', null, { doc: 'Mode ID to switch new agent sessions to (nil keeps the agent\'s own default).' });
 defvar('agent-wrap-column', 0, { doc: 'Hard-wrap agent text at this column so wrapped lines are real lines: "auto" (window width), a number, or 0 to disable (default; agent buffers soft-wrap and reflow on resize).' });
 defvar('agent-render-markdown', true, { doc: 'Show the agent\'s Markdown formatted (markup hidden, lists as bullets, styled tables) rather than as raw text with highlighting. Saved transcripts are always the raw Markdown.' });
 defvar('agent-table-style', 'ui', {
@@ -1571,6 +1572,10 @@ async function newSession(b) {
       a.models = res.models?.availableModels ?? null;
       a.currentModel = res.models?.currentModelId ?? null;
       a.modelConfigId = null;
+    }
+    const wantMode = getVarOr('agent-default-mode', null, b);
+    if (wantMode && wantMode !== a.currentMode && a.modes?.availableModes?.some((m) => m.id === wantMode)) {
+      await a.client.setMode(a.sessionId, wantMode).then(() => { a.currentMode = wantMode; }).catch(() => {});
     }
     const want = getVarOr('agent-default-model', null, b);
     if (want && want !== a.currentModel && a.models?.some((m) => m.modelId === want)) {
