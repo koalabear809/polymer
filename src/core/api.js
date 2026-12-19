@@ -206,6 +206,7 @@ export const api = {
   defineAgent: agent.defineAgent,
   openAgent: agent.openAgent,
   agentSend: agent.agentSend,
+  setAgentFont: agent.setAgentFont,
   addAgentMcpProvider: agent.addAgentMcpProvider,
   defineAgentSidebarSection: agentSidebar.defineAgentSidebarSection,
   agentSidebarSections: agentSidebar.agentSidebarSections,

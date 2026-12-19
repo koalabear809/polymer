@@ -326,16 +326,98 @@ function renderTable(rows, aligns, columns, tableId = 0) {
   ];
 }
 
+/**
+ * Lines for a UI table: one buffer line per logical row (cells separated by `\t`), rendered
+ * as a CSS grid by view.js so proportional fonts, inline code, links, and wrapping work
+ * natively without ASCII box-drawing borders or space padding.
+ */
+function renderUiTable(rows, aligns, tableId = 0) {
+  const n = Math.max(aligns.length, ...rows.map((r) => r.length));
+  if (!n) return null;
+  const cells = rows.map((r) => Array.from({ length: n }, (_, k) => renderInline(r[k] ?? '')));
+  const natural = Array.from({ length: n }, (_, k) => Math.max(3, ...cells.map((r) => displayWidth(r[k].text))));
+  const weights = natural.map((w) => Math.round((Math.max(4, Math.min(w, 52)) + 2.5) * 10) / 10);
+  const gridTemplate = weights.map((w) => `minmax(0, ${w}fr)`).join(' ');
+  const maxEm = Math.round(Math.max(16, natural.reduce((s, w) => s + Math.min(w, 60), 0) * 0.62 + n * 2.4) * 10) / 10;
+  const maxWidth = `${maxEm}em`;
+
+  return cells.map((r, rowIndex) => {
+    const header = rowIndex === 0;
+    let text = '';
+    const decos = [];
+    const cols = [];
+    r.forEach((c, k) => {
+      if (k > 0) text += '\t';
+      const from = text.length;
+      if (c.text.length) {
+        for (const d of c.decos) decos.push({ ...d, from: d.from + from, to: d.to + from });
+        text += c.text;
+        const to = text.length;
+        cols.push({
+          innerFrom: from,
+          innerTo: to,
+          contentFrom: from,
+          contentTo: to,
+          textFrom: from,
+          textTo: to,
+          align: aligns[k] ?? 'left',
+        });
+      } else {
+        // Keep a single space so every cell has a real buffer character (works cleanly with
+        // normal-mode cursor clamping and cell navigation) while textFrom === textTo stays empty.
+        text += ' ';
+        const to = text.length;
+        cols.push({
+          innerFrom: from,
+          innerTo: to,
+          contentFrom: from,
+          contentTo: to,
+          textFrom: from,
+          textTo: from,
+          align: aligns[k] ?? 'left',
+        });
+      }
+    });
+    const lineFaces = ['agent-table-row'];
+    if (header) lineFaces.push('agent-table-header');
+    else lineFaces.push(rowIndex % 2 === 0 ? 'agent-table-even' : 'agent-table-odd');
+    if (rowIndex === 0) lineFaces.push('agent-table-first');
+    if (rowIndex === cells.length - 1) lineFaces.push('agent-table-last');
+    return {
+      text,
+      decos,
+      lineFace: lineFaces.join(' '),
+      table: {
+        id: tableId,
+        kind: 'row',
+        ui: true,
+        header,
+        row: rowIndex,
+        colCount: n,
+        rowCount: cells.length,
+        rowLine: 0,
+        rowHeight: 1,
+        rowStartOffset: 0,
+        rowEndOffset: 0,
+        cols,
+        gridTemplate,
+        maxWidth,
+      },
+    };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Blocks
 
 /**
  * Render a Markdown message.
  *   highlight(lang, code) -> Map(row -> decos) | null   syntax highlighting for fenced code
- *   columns                                              window width (rules, tables)
+ *   columns                                              window width (rules, box tables)
  *   raw                                                  keep the markup; only add faces
+ *   tableStyle                                           "box" (default) or "ui" (CSS grid rows)
  */
-export function renderMarkdown(src, { highlight = () => null, columns = 80, raw = false } = {}) {
+export function renderMarkdown(src, { highlight = () => null, columns = 80, raw = false, tableStyle = 'box' } = {}) {
   const lines = tidy(src);
   const out = [];
   // Blocks of different kinds (a heading and its text, a paragraph and the list or code
@@ -361,11 +443,13 @@ export function renderMarkdown(src, { highlight = () => null, columns = 80, raw 
       const body = lines.slice(i + 1, j).map((x) => x.slice(Math.min(indent, /^\s*/.exec(x)[0].length)));
       const hl = open[3] ? highlight(open[3], body.join('\n')) : null;
       const label = raw ? l : open[3];
-      const block = [{ text: label, decos: [{ from: 0, to: label.length, face: 'agent-dim' }], lineFace: 'agent-codeline' }];
+      const block = [{ text: label, decos: [{ from: 0, to: label.length, face: 'agent-dim' }], lineFace: 'agent-codeline agent-codeline-start' }];
       body.forEach((x, row) => block.push({ text: x, decos: hl?.get(row) ?? [], lineFace: 'agent-codeline' }));
       if (j < lines.length) {
         const close = raw ? lines[j] : '';
-        block.push({ text: close, decos: [{ from: 0, to: close.length, face: 'agent-dim' }], lineFace: 'agent-codeline' });
+        block.push({ text: close, decos: [{ from: 0, to: close.length, face: 'agent-dim' }], lineFace: 'agent-codeline agent-codeline-end' });
+      } else {
+        block[block.length - 1].lineFace += ' agent-codeline-end';
       }
       emit(`code${++blockId}`, ...block);
       i = j;
@@ -373,7 +457,7 @@ export function renderMarkdown(src, { highlight = () => null, columns = 80, raw 
     }
 
     if (raw) {
-      emit('raw', rawLine(l));
+      emit('raw', { ...rawLine(l), lineFace: 'agent-raw' });
       continue;
     }
 
@@ -384,7 +468,7 @@ export function renderMarkdown(src, { highlight = () => null, columns = 80, raw 
       let j = i + 2;
       while (j < lines.length && lines[j].includes('|') && lines[j].trim()) rows.push(splitRow(lines[j++]));
       const tableId = blockId + 1;
-      const table = renderTable(rows, aligns, columns, tableId);
+      const table = tableStyle === 'ui' ? renderUiTable(rows, aligns, tableId) : renderTable(rows, aligns, columns, tableId);
       if (table) {
         emit(`table${++blockId}`, ...table);
         i = j - 1;
@@ -438,23 +522,24 @@ function heading(src, level) {
 }
 
 /** A line outside code and tables: heading, rule, quote, list item or paragraph text. */
-function blockLine(l, columns, prefix = '', prefixDecos = []) {
-  const p = prefix.length;
-  // The prefix plus a rendered line whose decorations start at column 0.
-  const withPrefix = (r) => clamp({
-    text: prefix + r.text,
-    decos: [...prefixDecos, ...r.decos.map((d) => ({ ...d, from: d.from + p, to: d.to + p }))],
-  });
-
+function blockLine(l, columns, quoteDepth = 0) {
   const q = QUOTE.exec(l);
-  if (q) {
-    return blockLine(q[1], columns, `${prefix}│ `, [...prefixDecos, { from: p, to: p + 1, face: 'agent-quote-bar' }, { from: p, to: Infinity, face: 'agent-quote' }]);
-  }
+  if (q) return blockLine(q[1], columns, quoteDepth + 1);
+
+  // Quote bars are drawn via CSS borders on the line (never as literal `│ ` text),
+  // so quoted lines copy cleanly and stay crisp across wrapped lines in proportional fonts.
+  const finish = (r) => {
+    if (!quoteDepth) return clamp(r);
+    const depth = Math.min(quoteDepth, 4);
+    const lineFace = [r.lineFace, 'agent-quote-line', `agent-quote-depth-${depth}`].filter(Boolean).join(' ');
+    return clamp({ ...r, lineFace });
+  };
+
   const h = HEADING.exec(l);
-  if (h) return withPrefix(heading(h[2], h[1].length));
+  if (h) return finish(heading(h[2], h[1].length));
   if (RULE.test(l)) {
-    const text = '─'.repeat(Math.max(3, Math.min(columns ?? 80, 120) - p));
-    return withPrefix({ text, decos: [{ from: 0, to: text.length, face: 'agent-rule' }] });
+    const text = '─'.repeat(Math.max(3, Math.min(columns ?? 80, 120) - quoteDepth * 2));
+    return finish({ text, decos: [{ from: 0, to: text.length, face: 'agent-rule' }] });
   }
   const b = BULLET.exec(l);
   const o = !b && ORDERED.exec(l);
@@ -471,7 +556,7 @@ function blockLine(l, columns, prefix = '', prefixDecos = []) {
     }
     const lead = `${indent}${marker} `;
     const r = renderInline(body);
-    return withPrefix({
+    return finish({
       text: lead + r.text,
       decos: [
         { from: indent.length, to: indent.length + marker.length, face: 'agent-bullet' },
@@ -480,7 +565,7 @@ function blockLine(l, columns, prefix = '', prefixDecos = []) {
       ],
     });
   }
-  return withPrefix(renderInline(l));
+  return finish(renderInline(l));
 }
 
 /** Decorations that ran "to the end of the line" (Infinity) end at the text's length. */

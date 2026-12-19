@@ -9,7 +9,7 @@
 // Built in: claude-code and antigravity (agy acp); start one with (openAgent({ name: 'antigravity' })).
 
 import {
-  defcommand, defvar, getVarOr, setq, setLocal, addHook, runHooks, call,
+  defcommand, defvar, getVarOr, setq, setLocal, addHook, addVariableWatcher, runHooks, call,
 } from '../core/registry.js';
 import { defineMajorMode, setMajorMode, addEmulationKeymaps } from '../core/modes.js';
 import {
@@ -19,7 +19,7 @@ import { defineKey } from '../core/keymap.js';
 import { getBufferCreate, getBuffer, generateNewBufferName, currentBuffer, bufferList } from '../core/buffer.js';
 import { Marker } from '../core/marker.js';
 import { selectedWindow, setWindowBuffer, displayBuffer, windowList } from '../core/window.js';
-import { completingRead } from '../core/helm/helm.js';
+import { completingRead, readString } from '../core/helm/helm.js';
 import { message } from '../core/echo.js';
 import { PolymerError, Quit } from '../core/errors.js';
 import { invoke, isTauri } from '../core/host.js';
@@ -27,7 +27,8 @@ import {
   expandFileName, abbreviateFileName, pathInfo, basename, asDirectory, makeDirectory, writeTextFile, listDirectory,
 } from '../core/files.js';
 import { AcpClient } from './acp.js';
-import { viewMetrics, fillColumnLimit, gutterPixels } from '../core/view.js';
+import { viewMetrics, fillColumnLimit, gutterPixels, textScale, invalidateAllViews } from '../core/view.js';
+import { scheduleRedisplay } from '../core/redisplay.js';
 import { highlightSnippet, snippetGeneration } from '../syntax/treesit.js';
 import { renderMarkdown } from './markdown.js';
 import { imageMimeType } from '../commands/image.js';
@@ -61,7 +62,141 @@ defvar('agent-thought-level', 'full', { doc: 'How much of the agent\'s thinking 
 defvar('agent-models', {}, { doc: 'Extra model labels, merged over what the agent reports: { id: { label, description } }. Normally empty; the session\'s own model list is used.' });
 defvar('agent-default-model', null, { doc: 'Model ID to switch new agent sessions to (nil keeps the agent\'s own default).' });
 defvar('agent-wrap-column', 0, { doc: 'Hard-wrap agent text at this column so wrapped lines are real lines: "auto" (window width), a number, or 0 to disable (default; agent buffers soft-wrap and reflow on resize).' });
-defvar('agent-render-markdown', true, { doc: 'Show the agent\'s Markdown formatted (markup hidden, lists as bullets, tables drawn as boxes) rather than as raw text with highlighting. Saved transcripts are always the raw Markdown.' });
+defvar('agent-render-markdown', true, { doc: 'Show the agent\'s Markdown formatted (markup hidden, lists as bullets, styled tables) rather than as raw text with highlighting. Saved transcripts are always the raw Markdown.' });
+defvar('agent-table-style', 'ui', {
+  doc: 'How Markdown tables are rendered in agent buffers: "ui" (default; styled HTML grid cells that work nicely with proportional fonts and wrap natively) or "box" (classic monospace box-drawing characters).',
+});
+defvar('agent-font', null, {
+  doc: [
+    'Typography overrides for agent buffers (set in init.js, or via setAgentFont(...)):',
+    '  family          prose font: "prose" (default system UI), "serif", "mono", or any CSS font-family',
+    '  size            prose font size (number in px or CSS length, default ~1.08x editor font size)',
+    '  lineHeight      prose line height (unitless number, default 1.55)',
+    '  codeFamily      monospace font for code blocks, inline code, tool output, diffs, and box tables (default: editor --font)',
+    '  codeSize        code font size (number in px or CSS length, default: editor --font-size)',
+    '  codeLineHeight  code line height (unitless number, default: editor --line-height)',
+    '  tableFamily     font for UI tables (default: inherits prose family)',
+    '  tableSize       font size for UI tables (number in px or CSS length)',
+    '  inputFamily     font for the input prompt ("prose", "mono", or CSS font-family; default: inherits prose)',
+    '  headingFamily   font for Markdown headings (default: inherits prose)',
+    'A string shorthand (e.g. setAgentFont("Inter, sans-serif") or setAgentFont("mono")) sets family.',
+    'Raw CSS variable keys (e.g. "--agent-font-family") are also accepted.',
+  ].join('\n'),
+});
+
+const AGENT_FONT_PRESETS = {
+  prose: 'var(--font-prose, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif)',
+  sans: 'var(--font-prose, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif)',
+  serif: 'Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif',
+  mono: 'var(--font)',
+  monospace: 'var(--font)',
+  editor: 'var(--font)',
+};
+
+const FONT_FAMILY_KEYS = [
+  [['family', 'font', 'fontFamily'], '--agent-font-family'],
+  [['codeFamily', 'codeFont', 'codeFontFamily'], '--agent-code-font-family'],
+  [['tableFamily', 'tableFont', 'tableFontFamily'], '--agent-table-font-family'],
+  [['inputFamily', 'inputFont', 'inputFontFamily'], '--agent-input-font-family'],
+  [['headingFamily', 'headingFont', 'headingFontFamily'], '--agent-heading-font-family'],
+];
+
+const FONT_SIZE_KEYS = [
+  [['size', 'fontSize'], '--agent-font-size'],
+  [['codeSize', 'codeFontSize'], '--agent-code-font-size'],
+  [['tableSize', 'tableFontSize'], '--agent-table-font-size'],
+];
+
+const FONT_LH_KEYS = [
+  [['lineHeight'], '--agent-line-height'],
+  [['codeLineHeight'], '--agent-code-line-height'],
+];
+
+function resolveAgentFontFamily(v) {
+  if (typeof v !== 'string') return null;
+  const s = v.trim();
+  if (!s) return null;
+  return AGENT_FONT_PRESETS[s.toLowerCase()] ?? s;
+}
+
+function resolveAgentFontSize(v) {
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0) return `${v}px`;
+  if (typeof v === 'string' && v.trim()) return v.trim();
+  return null;
+}
+
+function resolveAgentLineHeight(v) {
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0) return String(v);
+  if (typeof v === 'string' && v.trim()) return v.trim();
+  return null;
+}
+
+/** Convert an `agent-font` setting (object or font-family string) into `--agent-*` CSS custom properties. */
+export function agentFontVars(cfg = null) {
+  const vars = {};
+  if (!cfg) return vars;
+  const c = typeof cfg === 'string' ? { family: cfg } : (typeof cfg === 'object' ? cfg : null);
+  if (!c) return vars;
+
+  const pick = (keys) => {
+    for (const k of keys) if (c[k] !== undefined && c[k] !== null && c[k] !== '') return c[k];
+    return undefined;
+  };
+
+  const rawFamily = pick(['family', 'font', 'fontFamily']);
+  const isMonoPreset = typeof rawFamily === 'string' && ['mono', 'monospace', 'editor'].includes(rawFamily.trim().toLowerCase());
+
+  for (const [keys, cssVar] of FONT_FAMILY_KEYS) {
+    const val = resolveAgentFontFamily(pick(keys));
+    if (val) vars[cssVar] = val;
+  }
+  for (const [keys, cssVar] of FONT_SIZE_KEYS) {
+    const val = resolveAgentFontSize(pick(keys));
+    if (val) vars[cssVar] = val;
+  }
+  for (const [keys, cssVar] of FONT_LH_KEYS) {
+    const val = resolveAgentLineHeight(pick(keys));
+    if (val) vars[cssVar] = val;
+  }
+  if (isMonoPreset) {
+    if (!('--agent-font-size' in vars)) vars['--agent-font-size'] = 'var(--font-size)';
+    if (!('--agent-line-height' in vars)) vars['--agent-line-height'] = 'var(--line-height)';
+    if (!('--agent-table-font-size' in vars)) vars['--agent-table-font-size'] = 'var(--font-size)';
+  }
+  for (const [k, v] of Object.entries(c)) {
+    if (k.startsWith('--') && v !== undefined && v !== null && v !== '') vars[k] = String(v);
+  }
+  return vars;
+}
+
+let appliedAgentFontVars = [];
+const agentCodeMetricCache = new Map();
+
+function applyAgentFont(cfg = getVarOr('agent-font', null, null)) {
+  if (typeof document === 'undefined' || !document.documentElement?.style) return;
+  const root = document.documentElement.style;
+  const vars = agentFontVars(cfg);
+  for (const k of appliedAgentFontVars) if (!(k in vars)) root.removeProperty(k);
+  for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
+  appliedAgentFontVars = Object.keys(vars);
+}
+
+/** Merge font overrides into `agent-font` and apply immediately (for init.js). Pass null to reset. */
+export function setAgentFont(overrides = {}) {
+  if (overrides === null) return setq('agent-font', null, null);
+  const prev = getVarOr('agent-font', null, null);
+  const base = typeof prev === 'string' ? { family: prev } : (prev && typeof prev === 'object' ? { ...prev } : {});
+  const patch = typeof overrides === 'string' ? { family: overrides } : (overrides && typeof overrides === 'object' ? overrides : {});
+  const next = { ...base };
+  const aliasGroups = [...FONT_FAMILY_KEYS, ...FONT_SIZE_KEYS, ...FONT_LH_KEYS].map(([keys]) => keys);
+  for (const [k, v] of Object.entries(patch)) {
+    const group = aliasGroups.find((g) => g.includes(k));
+    if (group) for (const alias of group) delete next[alias];
+    if (v === null || v === undefined || v === '') delete next[k];
+    else next[k] = v;
+  }
+  return setq('agent-font', Object.keys(next).length ? next : null, null);
+}
 defvar('agent-steer-presets', {
   concise: { label: 'Concise', prompt: 'Be extremely concise in your responses. Provide only essential information.' },
   verbose: { label: 'Verbose', prompt: 'Be detailed and thorough in your explanations. Include examples and context.' },
@@ -208,11 +343,35 @@ export function modelsFor(b) {
   return out;
 }
 
+/** Character width for monospace content (code blocks, box tables, rules) inside agent buffers. */
+function agentCodeMetrics(b) {
+  const scale = textScale(b ?? null);
+  const cached = agentCodeMetricCache.get(scale);
+  if (cached) return cached;
+  if (typeof document === 'undefined' || !document.body) return viewMetrics(b);
+  const probe = document.createElement('div');
+  probe.style.cssText = [
+    'position:absolute', 'visibility:hidden', 'white-space:pre',
+    'font-family:var(--agent-code-font-family, var(--font))',
+    `font-size:calc(var(--agent-code-font-size, var(--font-size)) * ${scale})`,
+  ].join(';');
+  const span = document.createElement('span');
+  span.textContent = 'M'.repeat(200);
+  probe.appendChild(span);
+  document.body.appendChild(probe);
+  const r = span.getBoundingClientRect();
+  probe.remove();
+  if (!r.width) return viewMetrics(b);
+  const m = { cw: r.width / 200, lh: viewMetrics(b).lh };
+  agentCodeMetricCache.set(scale, m);
+  return m;
+}
+
 /** Text columns in the window showing b (100 if it isn't shown or can't be measured). */
 function windowColumns(b) {
   const win = windowList().find((w) => w.buffer === b && w.bodyEl?.clientWidth) ?? windowList().find((w) => w.buffer === b);
   const px = win?.bodyEl?.clientWidth;
-  const { cw } = viewMetrics(b);
+  const { cw } = agentCodeMetrics(b);
   const usable = px && cw ? px - gutterPixels(b) : 0;
   const cols = usable > 0 && cw ? Math.max(20, Math.floor(usable / cw) - 1) : 100;
   const fill = fillColumnLimit(b);
@@ -423,13 +582,15 @@ const HEADER_FIELDS = {
  */
 function assistantMarkdown(b, item, columns) {
   const raw = !getVarOr('agent-render-markdown', true, b);
+  const tableStyle = wrapWidth(b) ? 'box' : getVarOr('agent-table-style', 'ui', b);
   const gen = snippetGeneration();
   const c = item.mdCache;
-  if (c && c.text === item.text && c.columns === columns && c.raw === raw && (!c.missed || c.gen === gen)) return c.lines;
+  if (c && c.text === item.text && c.columns === columns && c.raw === raw && c.tableStyle === tableStyle && (!c.missed || c.gen === gen)) return c.lines;
   let missed = false; // a code block came back unhighlighted (unknown or still-loading language)
   const lines = renderMarkdown(item.text, {
     raw,
     columns,
+    tableStyle,
     highlight: (lang, code) => {
       const h = highlightSnippet(lang, code, () => scheduleRedraw(b));
       if (!h) missed = true;
@@ -437,7 +598,7 @@ function assistantMarkdown(b, item, columns) {
     },
   });
   // Not enumerable, so saving or copying items leaves it out.
-  Object.defineProperty(item, 'mdCache', { value: { text: item.text, columns, raw, gen, missed, lines }, writable: true, configurable: true });
+  Object.defineProperty(item, 'mdCache', { value: { text: item.text, columns, raw, tableStyle, gen, missed, lines }, writable: true, configurable: true });
   return lines;
 }
 
@@ -481,7 +642,7 @@ function render(b) {
   const lines = [];
   const meta = []; // per line: { decos, lineFace, item, images }
   const push = (text, { images, ...extra } = {}) => {
-    const segs = wrapSegments(text, wrapAt);
+    const segs = extra.table?.ui ? [{ text, start: 0, end: text.length, indent: 0 }] : wrapSegments(text, wrapAt);
     segs.forEach((seg, k) => {
       const decos = extra.decos?.flatMap((d) => {
         const from = Math.max(d.from, seg.start), to = Math.min(d.to, seg.end);
@@ -567,7 +728,7 @@ function render(b) {
               if (item.text.length > text.length) text += '…';
             }
           }
-          indentAll(text, '│ ', 'agent-thought', item);
+          indentAll(text, '', 'agent-thought agent-section-body', item);
         }
       }
     } else if (item.type === 'tool') {
@@ -596,6 +757,7 @@ function render(b) {
       const line = `${head}${icon}${summary ? ` ${summary}` : ''}`;
       push(line, {
         item,
+        lineFace: 'agent-tool-line',
         decos: [
           { from: 0, to: 1, face: 'agent-fold' },
           { from: 2, to: 2 + label.length, face: 'agent-tool' },
@@ -604,13 +766,12 @@ function render(b) {
         ],
       });
       if (!collapsed && body.length) {
-        const bar = { from: 0, to: 1, face: 'agent-dim' };
         const shown = body.length > maxOut ? [...body.slice(0, maxOut), { text: `… ${body.length - maxOut} more lines`, face: 'agent-dim' }] : body;
         for (const r of shown) {
-          push(r.text ? `│ ${r.text}` : '│', {
-            lineFace: r.face,
+          push(r.text, {
+            lineFace: r.face ? `${r.face} agent-section-body` : 'agent-section-body',
             item,
-            decos: [bar, ...(r.prompt ? [{ from: 2, to: 3, face: 'agent-prompt' }] : [])],
+            decos: r.prompt ? [{ from: 0, to: 1, face: 'agent-prompt' }] : [],
             ...(r.images ? { images: r.images } : {}),
           });
         }
@@ -843,6 +1004,26 @@ const redrawAllAgents = () => {
     }
   }
 };
+addVariableWatcher('agent-font', (_name, value) => {
+  applyAgentFont(value);
+  agentCodeMetricCache.clear();
+  invalidateAllViews();
+  scheduleRedisplay();
+  redrawAllAgents();
+});
+addVariableWatcher('agent-table-style', () => {
+  for (const x of bufferList({ all: true })) {
+    if (x.agent && !x.agent.dead) scheduleRedraw(x);
+  }
+});
+addHook('after-load-theme-hook', function agentReapplyFont() {
+  applyAgentFont();
+  agentCodeMetricCache.clear();
+});
+applyAgentFont();
+if (typeof document !== 'undefined' && document.fonts?.ready) {
+  document.fonts.ready.then(() => { agentCodeMetricCache.clear(); redrawAllAgents(); });
+}
 addHook('window-configuration-change-hook', redrawAllAgents);
 addHook('text-scale-mode-hook', redrawAllAgents); // zooming changes the columns that fit
 addHook('post-redisplay-hook', function agentRefitColumns() {
@@ -1267,16 +1448,27 @@ export async function openAgent({ name = getVarOr('agent-default', 'antigravity'
     attachments: [], nextImage: 1, // pasted images waiting to be sent: [{ n, mimeType, data }]
     imageObjs: new Set(), fileImages: new Map(), // blob URLs to free (see releaseImages)
   };
+  b.mixedFonts = true;
   b.onPasteImage = (image) => attachImage(b, image);
   b.onDropFiles = (paths) => dropFiles(b, paths);
   b.decorators.push((buf, line) => {
     // Input lines: the prompt (and an indent on continuation lines) is display-only text.
     const inputLine = buf.lineAt(buf.readOnlyBefore.pos);
-    if (line >= inputLine) return line === inputLine ? promptDecos(buf.agent) : [{ before: ' '.repeat(promptWidth(buf.agent)) }];
+    if (line >= inputLine) {
+      return [
+        { lineFace: 'agent-input' },
+        ...(line === inputLine ? promptDecos(buf.agent) : [{ before: ' '.repeat(promptWidth(buf.agent)), face: 'agent-input-indent' }]),
+      ];
+    }
     const m = buf.agent?.meta?.[line];
     if (!m) return [];
     if (!m.lineFace && !m.images && buf.lineText(line) === '') return [{ lineFace: 'agent-gap' }]; // a shorter blank line
-    return [...(m.decos ?? []), ...(m.lineFace ? [{ lineFace: m.lineFace }] : []), ...(m.images ?? []).map((image) => ({ image }))];
+    return [
+      ...(m.decos ?? []),
+      ...(m.lineFace ? [{ lineFace: m.lineFace }] : []),
+      ...(m.table?.ui ? [{ tableRow: { cols: m.table.cols, gridTemplate: m.table.gridTemplate, maxWidth: m.table.maxWidth } }] : []),
+      ...(m.images ?? []).map((image) => ({ image })),
+    ];
   });
   redraw(b);
   if (display) {
@@ -2411,6 +2603,38 @@ export async function killOrphanAgents() {
     if (p.tag === 'acp' || p.tag === 'acp-terminal') await invoke('proc_kill', { id: p.id }).catch(() => {});
   }
 }
+
+defcommand('agent-set-font', { doc: 'Choose the prose font for agent buffers (code blocks stay monospaced).' }, async () => {
+  const choices = [
+    { label: 'Prose (System UI)', value: 'prose', annotation: 'readable sans-serif, monospace code blocks (default)' },
+    { label: 'Serif', value: 'serif', annotation: 'Georgia / Palatino, monospace code blocks' },
+    { label: 'Monospace (Editor font)', value: 'mono', annotation: 'same font as code buffers' },
+    { label: 'Custom CSS font-family…', value: '__custom__', annotation: 'enter any CSS font-family' },
+    { label: 'Reset to defaults', value: '__reset__', annotation: 'clear all agent-font overrides' },
+  ];
+  const pick = await completingRead('Agent font: ', choices);
+  if (pick === '__reset__') {
+    setAgentFont(null);
+    message('Agent font reset to defaults');
+    return;
+  }
+  if (pick === '__custom__') {
+    const custom = await readString('Agent font CSS font-family: ');
+    if (!custom || !custom.trim()) return;
+    setAgentFont({ family: custom.trim() });
+    message('Agent font set to %s', custom.trim());
+    return;
+  }
+  setAgentFont({ family: pick });
+  message('Agent font set to %s', pick);
+});
+
+defcommand('agent-toggle-table-style', { doc: 'Toggle Markdown table rendering in agent buffers between styled UI grids ("ui") and ASCII boxes ("box").' }, () => {
+  const cur = getVarOr('agent-table-style', 'ui', null);
+  const next = cur === 'ui' ? 'box' : 'ui';
+  setq('agent-table-style', next, null);
+  message('Agent table style: %s', next === 'ui' ? 'UI grid' : 'ASCII box');
+});
 
 // ---------------------------------------------------------------------------
 // Keys

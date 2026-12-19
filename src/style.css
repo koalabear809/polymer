@@ -697,9 +697,86 @@ body.helm-active #echo { display: none; }
 /* Opaque for the same reason as .agent-codeline: no stripes where rows overlap. */
 .line.git-diff-add { background: color-mix(in srgb, var(--green) 14%, var(--bg)); color: var(--green); }
 .line.git-diff-del { background: color-mix(in srgb, var(--error) 14%, var(--bg)); color: var(--error); }
+.line.git-diff-add.hl-line,
+.line.git-diff-add.hl-line .gutter { background: color-mix(in srgb, var(--green) 24%, var(--bg)); }
+.line.git-diff-del.hl-line,
+.line.git-diff-del.hl-line .gutter { background: color-mix(in srgb, var(--error) 24%, var(--bg)); }
+.line.git-diff-add.region-line,
+.line.git-diff-add.region-line .gutter { background: color-mix(in srgb, var(--region) 72%, var(--green) 28%); }
+.line.git-diff-del.region-line,
+.line.git-diff-del.region-line .gutter { background: color-mix(in srgb, var(--region) 72%, var(--error) 28%); }
 .line.git-diff-file { color: var(--fg); font-weight: bold; }
 
 /* ---- agents ---- */
+
+/* Readable prose typography for agent buffers (configurable via agent-font / setAgentFont).
+   Code blocks, inline code, tool calls/output, diffs, and classic box tables stay monospaced. */
+.window.agent-window .window-body {
+  --agent-size: calc(var(--agent-font-size, calc(var(--font-size) * 1.08)) * var(--text-scale, 1));
+  --agent-code-size: calc(var(--agent-code-font-size, var(--font-size)) * var(--text-scale, 1));
+  --agent-table-size: calc(var(--agent-table-font-size, var(--agent-font-size, calc(var(--font-size) * 1.02))) * var(--text-scale, 1));
+  --agent-lh: var(--agent-line-height, 1.55);
+  --agent-code-lh: var(--agent-code-line-height, var(--line-height));
+  font-family: var(--agent-font-family, var(--font-prose, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif));
+  font-size: var(--agent-size);
+  line-height: var(--agent-lh);
+}
+.window.agent-window .line {
+  --row: calc(var(--agent-size) * var(--agent-lh));
+  --row: round(calc(var(--agent-size) * var(--agent-lh)), 1px);
+}
+.window.agent-window .line.agent-codeline,
+.window.agent-window .line.agent-output,
+.window.agent-window .line.agent-command,
+.window.agent-window .line.agent-tool-line,
+.window.agent-window .line.git-diff-add,
+.window.agent-window .line.git-diff-del,
+.window.agent-window .line.agent-table,
+.window.agent-window .line.agent-raw {
+  font-family: var(--agent-code-font-family, var(--font));
+  font-size: var(--agent-code-size);
+  --row: calc(var(--agent-code-size) * var(--agent-code-lh));
+  --row: round(calc(var(--agent-code-size) * var(--agent-code-lh)), 1px);
+}
+.window.agent-window .line.agent-input {
+  font-family: var(--agent-input-font-family, inherit);
+}
+.window.agent-window .agent-prompt,
+.window.agent-window .agent-spinner,
+.window.agent-window .agent-input-indent,
+.window.agent-window .agent-rule {
+  font-family: var(--agent-code-font-family, var(--font));
+  font-size: var(--agent-code-size);
+}
+.window.agent-window .agent-code {
+  font-family: var(--agent-code-font-family, var(--font));
+  font-size: 0.9em;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  padding: 0.05em 0.3em;
+  border-radius: 3px;
+}
+.window.agent-window .line.agent-raw .agent-code {
+  font-size: inherit;
+  padding: 0;
+  border-radius: 0;
+}
+.window.agent-window .agent-heading {
+  font-family: var(--agent-heading-font-family, inherit);
+}
+.window.agent-window .agent-h1 {
+  font-size: 1.28em;
+  line-height: 1.35;
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent-2) 45%, var(--bg-hl));
+  padding-bottom: 1px;
+}
+.window.agent-window .agent-h2 {
+  font-size: 1.15em;
+  line-height: 1.4;
+}
+.window.agent-window .agent-h3 {
+  font-size: 1.05em;
+}
 
 .agent-title { color: var(--accent); font-weight: bold; }
 .agent-dim, .line.agent-dim { color: var(--fg-dim); }
@@ -722,6 +799,16 @@ body.helm-active #echo { display: none; }
    size), so neighbouring rows can overlap by a pixel, and a translucent background drawn
    twice there shows as a stripe every other line. */
 .line.agent-codeline { background: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
+.line.agent-codeline .lt {
+  padding: 0 10px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 40%, var(--bg-hl));
+}
+.line.agent-codeline.hl-line,
+.line.agent-codeline.hl-line .gutter { background: color-mix(in srgb, var(--accent) 14%, color-mix(in srgb, var(--fg) 8%, var(--bg))); }
+.line.agent-codeline.region-line,
+.line.agent-codeline.region-line .gutter { background: var(--region); }
+.line.agent-codeline-start { margin-top: 2px; }
+.line.agent-codeline-end { margin-bottom: 2px; }
 .line.agent-separator { color: var(--fg-dim); opacity: 0.6; }
 /* The rule above an agent's input is drawn here rather than as ─ characters, so it always
    fits the window (up to 200 columns) and never wraps. */
@@ -741,12 +828,137 @@ body.helm-active #echo { display: none; }
 .agent-bullet { color: var(--accent); }
 .agent-quote { color: var(--fg-muted); font-style: italic; }
 .agent-quote-bar { color: var(--accent-2); font-style: normal; }
+/* Blockquotes and expanded thinking/tool sections use CSS left borders rather than literal
+   `│ ` buffer characters, so text copies cleanly and bars stay continuous across wrapped lines. */
+.line.agent-quote-line {
+  --quote-bar: color-mix(in srgb, var(--accent-2) 75%, var(--bg));
+  --quote-bar-outer: color-mix(in srgb, var(--accent-2) 45%, var(--bg));
+  color: var(--fg-muted);
+  font-style: italic;
+}
+.line.agent-quote-line .lt {
+  margin-left: 2px;
+  padding: 0 10px 0 12px;
+  border-left: 3px solid var(--quote-bar);
+}
+.line.agent-quote-depth-2 .lt {
+  border-left-color: var(--quote-bar-outer);
+  padding-left: 24px;
+  background-image: linear-gradient(90deg, transparent 9px, var(--quote-bar) 9px, var(--quote-bar) 12px, transparent 12px);
+}
+.line.agent-quote-depth-3 .lt {
+  border-left-color: var(--quote-bar-outer);
+  padding-left: 36px;
+  background-image: linear-gradient(90deg, transparent 9px, var(--quote-bar-outer) 9px, var(--quote-bar-outer) 12px, transparent 12px, transparent 21px, var(--quote-bar) 21px, var(--quote-bar) 24px, transparent 24px);
+}
+.line.agent-quote-depth-4 .lt {
+  border-left-color: var(--quote-bar-outer);
+  padding-left: 48px;
+  background-image: linear-gradient(90deg, transparent 9px, var(--quote-bar-outer) 9px, var(--quote-bar-outer) 12px, transparent 12px, transparent 21px, var(--quote-bar-outer) 21px, var(--quote-bar-outer) 24px, transparent 24px, transparent 33px, var(--quote-bar) 33px, var(--quote-bar) 36px, transparent 36px);
+}
+.line.agent-quote-line .agent-code,
+.line.agent-quote-line .agent-bullet,
+.line.agent-quote-line .agent-rule {
+  font-style: normal;
+}
+.line.agent-section-body .lt {
+  margin-left: 3px;
+  padding-left: 11px;
+  border-left: 2px solid color-mix(in srgb, var(--fg-dim) 45%, var(--bg));
+}
+.line.agent-thought.agent-section-body .lt {
+  border-left-color: color-mix(in srgb, var(--fg-dim) 35%, var(--bg));
+}
 .agent-rule, .agent-table-border { color: var(--fg-dim); }
-/* Table lines are as tall as the font's box-drawing characters, so the borders join up
-   instead of leaving a gap between rows. */
+/* Box-drawing table lines (agent-table-style = "box"): as tall as the font's box-drawing
+   characters so borders join up without leaving gaps between rows. */
 .line.wrapped.agent-table { line-height: normal; min-height: 0; }
-/* Wide glyphs in tables (emoji, CJK) take exactly two cells, whatever font draws them. */
+/* Wide glyphs in box tables (emoji, CJK) take exactly two cells, whatever font draws them. */
 .agent-wide { display: inline-block; width: 2ch; text-align: center; line-height: 1; overflow: visible; }
+/* Special UI tables (agent-table-style = "ui"): each buffer line is a CSS Grid row so
+   proportional fonts, inline code, links, and multi-line cells wrap and align cleanly. */
+.line.wrapped.agent-table-row {
+  height: auto;
+  min-height: 0;
+  line-height: 1.45;
+  padding-right: 12px;
+}
+.window.agent-window .line.wrapped.agent-table-row {
+  font-family: var(--agent-table-font-family, inherit);
+  font-size: var(--agent-table-size);
+}
+.line.wrapped.agent-table-row.agent-table-first { padding-top: 3px; }
+.line.wrapped.agent-table-row.agent-table-last { padding-bottom: 3px; }
+.line.wrapped.agent-table-row.hl-line,
+.line.wrapped.agent-table-row.hl-line .gutter,
+.line.wrapped.agent-table-row.region-line,
+.line.wrapped.agent-table-row.region-line .gutter {
+  background: transparent;
+}
+.lt.agent-table-grid {
+  --agent-table-border: color-mix(in srgb, var(--fg) 18%, var(--bg));
+  --agent-table-divider: color-mix(in srgb, var(--fg) 12%, var(--bg));
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  border-left: 1px solid var(--agent-table-border);
+  border-right: 1px solid var(--agent-table-border);
+  border-bottom: 1px solid var(--agent-table-divider);
+  background: var(--bg);
+  white-space: pre-wrap;
+}
+.line.agent-table-first .lt.agent-table-grid {
+  border-top: 1px solid var(--agent-table-border);
+  border-top-left-radius: 6px;
+  border-top-right-radius: 6px;
+  overflow: hidden;
+}
+.line.agent-table-last .lt.agent-table-grid {
+  border-bottom: 1px solid var(--agent-table-border);
+  border-bottom-left-radius: 6px;
+  border-bottom-right-radius: 6px;
+  overflow: hidden;
+}
+.line.agent-table-header .lt.agent-table-grid {
+  background: var(--bg-alt);
+  border-bottom: 2px solid var(--agent-table-border);
+}
+.line.agent-table-even .lt.agent-table-grid {
+  background: color-mix(in srgb, var(--bg-alt) 50%, var(--bg));
+}
+.line.agent-table-row.hl-line .lt.agent-table-grid {
+  background: color-mix(in srgb, var(--accent) 11%, var(--bg));
+}
+.line.agent-table-header.hl-line .lt.agent-table-grid {
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg-alt));
+}
+.line.agent-table-row.region-line .lt.agent-table-grid {
+  background: var(--region);
+}
+.agent-table-cell {
+  min-width: 0;
+  padding: 5px 10px;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  white-space: pre-wrap;
+  border-right: 1px solid var(--agent-table-divider);
+}
+.agent-table-cell:last-child { border-right: none; }
+.line.agent-table-header .agent-table-cell {
+  font-weight: 600;
+  color: var(--fg);
+  padding: 6px 10px;
+}
+.agent-table-cell.align-center { text-align: center; }
+.agent-table-cell.align-right { text-align: right; }
+.agent-table-sep {
+  display: inline-block;
+  width: 0;
+  overflow: hidden;
+  vertical-align: top;
+  pointer-events: none;
+}
 .line.agent-thought { color: var(--fg-dim); font-style: italic; }
 .line.agent-output { color: var(--fg-muted); }
 .agent-command, .line.agent-command { color: var(--fg); }

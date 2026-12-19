@@ -793,6 +793,12 @@ function renderModeLine(win) {
 function renderWindow(win) {
   const buf = win.buffer;
   const isSel = win === selected;
+  // Apply window classes before rendering so buffer-specific typography/CSS variables
+  // (e.g. .agent-window, .term-window) are active during layout and cursor measurement.
+  win.el.classList.toggle('selected', isSel);
+  win.el.classList.toggle('sidebar-window', !!win.sidebarSide);
+  win.el.classList.toggle('term-window', !!buf?.term);
+  win.el.classList.toggle('agent-window', !!buf?.agent);
   // The selected window shows (and owns) the buffer's point.
   const point = isSel ? buf.point.pos : win.point.pos;
   const newPoint = renderView(win, isSel, point);
@@ -802,9 +808,6 @@ function renderWindow(win) {
   } else if (newPoint !== point) {
     win.point.set(newPoint);
   }
-  win.el.classList.toggle('selected', isSel);
-  win.el.classList.toggle('sidebar-window', !!win.sidebarSide);
-  win.el.classList.toggle('term-window', !!buf?.term);
   renderModeLine(win);
 }
 

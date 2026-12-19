@@ -364,10 +364,17 @@ a terminal and `/login` once). Any ACP agent can be added with `defineAgent`.
   `RET` goes to the next question and submits after the last, `S-TAB` goes back,
   `C-c C-c` submits now and `C-c C-k` skips. Clicking an option picks it. A message you
   had started comes back afterwards, and the answers are kept in the transcript.
-- Replies are shown as formatted Markdown (headings, lists, highlighted code, and tables
-  drawn as boxes whose cells wrap to fit the window; `agent-render-markdown` false shows
-  the raw text). Images the agent sends, image tool
-  results and `![](local/file.png)` references are shown inline (remote images aren't loaded).
+- Replies are shown as formatted Markdown (headings, lists, highlighted code, and styled
+  grid tables; `agent-render-markdown` false shows the raw text). Agent buffers use a
+  readable proportional font by default while keeping code blocks, inline code, tool
+  calls/output, and diffs monospaced. Customize typography in `init.js` with
+  `setAgentFont({ family, size, lineHeight, codeFamily, codeSize, codeLineHeight, tableFamily, tableSize, inputFamily, headingFamily })`
+  (or `setq('agent-font', ...)`; presets `'prose'`, `'serif'`, and `'mono'` are supported,
+  or run `M-x agent-set-font`). Set `setq('agent-table-style', 'box')` (or
+  `M-x agent-toggle-table-style`) to switch between the default styled UI grid tables
+  (`'ui'`) and classic monospace box-drawing tables (`'box'`). Images the agent sends,
+  image tool results and `![](local/file.png)` references are shown inline (remote images
+  aren't loaded).
 - The header line shows `agent-header-fields`, in order: any of `model`, `effort`, `mode`,
   `tokens`, `context` (context window used / size) and `cost` (the session's total, as the
   agent reports it). E.g. `setq('agent-header-fields', ['model', 'effort', 'context', 'cost'])`.

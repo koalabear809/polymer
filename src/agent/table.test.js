@@ -10,10 +10,10 @@ import {
 } from './agent.js';
 import { enterVisual, visualRange, rangeText, exitVisual, vimState } from '../vim/core.js';
 
-function makeTableBuffer(md, columns = 40) {
+function makeTableBuffer(md, columns = 40, tableStyle = 'box') {
   const b = getBufferCreate(`*table-test-${Math.random().toString(36).slice(2)}*`);
   const item = { type: 'assistant', text: md };
-  const lines = renderMarkdown(md, { columns });
+  const lines = renderMarkdown(md, { columns, tableStyle });
   b.replaceText(0, b.length, lines.map((l) => l.text).join('\n'), { undo: false });
   b.agent = {
     meta: lines.map((l) => ({
@@ -172,4 +172,69 @@ test('wide emoji cells align visual block selection without including borders', 
   exitVisual(b);
   assert.ok(!yanked.includes('│'));
   assert.equal(yanked.split('\n').map((s) => s.trim()).join(' '), 'ship it today please');
+});
+
+test('renderMarkdown with tableStyle "ui" emits one grid row per logical row with inline faces, alignment, and empty cells', () => {
+  const md = [
+    '| Name | Count | Notes |',
+    '|:-----|------:|:------|',
+    '| `foo` | 42 | a very long cell with **bold** and [link](https://example.com) |',
+    '|  | 7 |  |',
+  ].join('\n');
+  const { b, lines } = makeTableBuffer(md, 40, 'ui');
+
+  // 3 logical rows (no border lines, no manual wrapping)
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0].table.ui, true);
+  assert.equal(lines[0].table.header, true);
+  assert.ok(lines[0].lineFace.includes('agent-table-row'));
+  assert.ok(lines[0].lineFace.includes('agent-table-header'));
+  assert.ok(lines[0].lineFace.includes('agent-table-first'));
+  assert.ok(lines[2].lineFace.includes('agent-table-last'));
+
+  // Every row shares the exact same gridTemplate and maxWidth so columns stay aligned
+  assert.equal(lines[0].table.gridTemplate, lines[1].table.gridTemplate);
+  assert.equal(lines[1].table.gridTemplate, lines[2].table.gridTemplate);
+  assert.equal(lines[0].table.maxWidth, lines[1].table.maxWidth);
+  assert.deepEqual(lines[1].table.cols.map((c) => c.align), ['left', 'right', 'left']);
+
+  // Inline code and link decorations stay aligned to cell text offsets
+  const codeDeco = lines[1].decos.find((d) => d.face === 'agent-code');
+  assert.ok(codeDeco);
+  assert.equal(lines[1].text.slice(codeDeco.from, codeDeco.to), 'foo');
+  const linkDeco = lines[1].decos.find((d) => d.url === 'https://example.com');
+  assert.ok(linkDeco);
+  assert.equal(lines[1].text.slice(linkDeco.from, linkDeco.to), 'link');
+
+  // Cell selection returns clean char ranges even for long cells (no box borders or tabs)
+  const notesPos = b.offsetAt(1, lines[1].table.cols[2].textFrom);
+  assert.equal(tableCellText(b, notesPos), 'a very long cell with bold and link');
+  const notesInner = tableCellRange(b, notesPos, true);
+  assert.equal(notesInner.type, 'char');
+  assert.equal(b.getText(notesInner.from, notesInner.to), 'a very long cell with bold and link');
+  const notesOuter = tableCellRange(b, notesPos, false);
+  assert.equal(notesOuter.type, 'char');
+  assert.ok(!b.getText(notesOuter.from, notesOuter.to).includes('\t'));
+
+  // Empty first and last cells have valid normal-mode positions and empty tableCellText
+  const emptyFirstPos = b.offsetAt(2, lines[2].table.cols[0].textFrom);
+  const emptyLastPos = b.offsetAt(2, lines[2].table.cols[2].textFrom);
+  assert.ok(emptyLastPos < b.lineStart(2) + b.lineText(2).length);
+  assert.equal(tableCellText(b, emptyFirstPos), '');
+  assert.equal(tableCellText(b, emptyLastPos), '');
+
+  // Cell and row motions traverse UI tables cleanly including empty cells
+  b.goto(b.offsetAt(0, lines[0].table.cols[0].textFrom));
+  assert.equal(tableCellText(b), 'Name');
+  b.goto(moveTableCell(b, 1));
+  assert.equal(tableCellText(b), 'Count');
+  b.goto(moveTableRow(b, 1));
+  assert.equal(tableCellText(b), '42');
+  b.goto(moveTableRow(b, 1));
+  assert.equal(tableCellText(b), '7');
+  b.goto(moveTableCell(b, 1));
+  assert.equal(tableCellAt(b).colIndex, 2);
+  assert.equal(tableCellText(b), '');
+  b.goto(moveTableCell(b, 1));
+  assert.equal(tableCellText(b), 'Name');
 });

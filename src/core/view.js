@@ -205,6 +205,7 @@ function lineDecorations(buf, line, start, text) {
   const images = [];    // { src, alt }: pictures shown below the line
   let sign = null;      // { text, face, priority }: shown in the sign column
   const graphics = [];  // { svg, at }: drawings over the line's text (see renderLineText)
+  let tableRow = null;  // { cols, gridTemplate, maxWidth }: structured table row rendered as CSS grid
   for (const ov of overlaysIn(buf, start, end)) {
     const p = ov.props;
     if (p.lineFace) lineFaces.push(p.lineFace);
@@ -230,6 +231,8 @@ function lineDecorations(buf, line, start, text) {
           if (x.sign !== undefined && (!sign || (x.priority ?? 0) >= sign.priority)) sign = { text: String(x.sign), face: x.signFace ?? '', priority: x.priority ?? 0 };
           if (x.lineFace) lineFaces.push(x.lineFace);
         } else if (x.image) images.push(x.image);
+        // { tableRow: { cols, gridTemplate, maxWidth } }: render this line's cells as a CSS grid row.
+        else if (x.tableRow) tableRow = x.tableRow;
         // { svg: '<svg ...>', at }: a drawing laid over the text from column `at` (default 0),
         // e.g. a commit graph over blank columns. It takes no space and can't hold the cursor.
         else if (x.svg !== undefined) graphics.push({ svg: x.svg, at: x.at ?? 0 });
@@ -241,7 +244,7 @@ function lineDecorations(buf, line, start, text) {
       console.error('decorator failed:', e);
     }
   }
-  return { decos, virtual, lineFaces, images, graphics, sign };
+  return { decos, virtual, lineFaces, images, graphics, sign, tableRow };
 }
 
 function virtualSpan(v) {
@@ -261,17 +264,10 @@ function graphicSpan(g) {
   return s;
 }
 
-function renderLineText(text, decos, virtual, graphics = []) {
-  const lt = document.createElement('span');
-  lt.className = 'lt';
-  if (graphics.length) {
-    lt.classList.add('has-graphics');
-    for (const g of graphics) lt.appendChild(graphicSpan(g));
-  }
+function appendLineSegments(container, text, decos, virtual) {
   if (!decos.length && !virtual.length) {
-    if (graphics.length) { lt.append(text); return lt; }
-    lt.textContent = text;
-    return lt;
+    if (text) container.append(text);
+    return;
   }
   const cuts = new Set([0, text.length]);
   for (const d of decos) { cuts.add(d.from); cuts.add(d.to); }
@@ -280,7 +276,7 @@ function renderLineText(text, decos, virtual, graphics = []) {
   virtual.sort((a, b) => a.at - b.at || (a.before === b.before ? a.priority - b.priority : a.before ? 1 : -1));
   let vi = 0;
   const emitVirtual = (at) => {
-    while (vi < virtual.length && virtual[vi].at === at) lt.appendChild(virtualSpan(virtual[vi++]));
+    while (vi < virtual.length && virtual[vi].at === at) container.appendChild(virtualSpan(virtual[vi++]));
   };
   for (let i = 0; i < points.length; i++) {
     const a = points[i];
@@ -290,7 +286,7 @@ function renderLineText(text, decos, virtual, graphics = []) {
     const seg = text.slice(a, b);
     const faces = decos.filter((d) => d.from <= a && d.to >= b).sort((x, y) => x.priority - y.priority);
     if (!faces.length) {
-      lt.append(seg);
+      container.append(seg);
     } else {
       const span = document.createElement('span');
       span.className = faces.map((f) => f.face ?? '').join(' ').trim();
@@ -298,18 +294,70 @@ function renderLineText(text, decos, virtual, graphics = []) {
       const style = faces.map((f) => f.style).filter(Boolean).join(';');
       if (style) span.style.cssText = style;
       span.textContent = seg;
-      lt.appendChild(span);
+      container.appendChild(span);
     }
   }
   emitVirtual(text.length);
+}
+
+function renderLineText(text, decos, virtual, graphics = [], tableRow = null) {
+  const lt = document.createElement('span');
+  lt.className = 'lt';
+  if (tableRow?.cols?.length) {
+    lt.classList.add('agent-table-grid');
+    if (tableRow.gridTemplate) lt.style.gridTemplateColumns = tableRow.gridTemplate;
+    if (tableRow.maxWidth) lt.style.maxWidth = `min(100%, ${tableRow.maxWidth})`;
+    const cols = tableRow.cols;
+    for (let k = 0; k < cols.length; k++) {
+      const c = cols[k];
+      const cell = document.createElement('span');
+      cell.className = `agent-table-cell align-${c.align ?? 'left'}`;
+      cell.dataset.col = String(k);
+      const from = c.innerFrom ?? 0;
+      const to = c.innerTo ?? from;
+      const slice = text.slice(from, to);
+      const cellDecos = [];
+      for (const d of decos) {
+        const df = Math.max(d.from, from);
+        const dt = Math.min(d.to, to);
+        if (dt > df) cellDecos.push({ ...d, from: df - from, to: dt - from });
+      }
+      const cellVirtual = [];
+      for (const v of virtual) {
+        if (v.at >= from && v.at <= to) cellVirtual.push({ ...v, at: v.at - from });
+      }
+      appendLineSegments(cell, slice, cellDecos, cellVirtual);
+      if (k < cols.length - 1) {
+        const nextFrom = cols[k + 1].innerFrom ?? to;
+        if (nextFrom > to) {
+          const sep = document.createElement('span');
+          sep.className = 'agent-table-sep';
+          sep.textContent = text.slice(to, nextFrom);
+          cell.appendChild(sep);
+        }
+      }
+      lt.appendChild(cell);
+    }
+    return lt;
+  }
+  if (graphics.length) {
+    lt.classList.add('has-graphics');
+    for (const g of graphics) lt.appendChild(graphicSpan(g));
+  }
+  if (!decos.length && !virtual.length) {
+    if (graphics.length) { lt.append(text); return lt; }
+    lt.textContent = text;
+    return lt;
+  }
+  appendLineSegments(lt, text, decos, virtual);
   return lt;
 }
 
 /** Everything a rendered line shows (text, decorations, gutter), without building it. */
 function lineData(buf, line, opts) {
   const text = buf.lineText(line);
-  const { decos, virtual, lineFaces, images, graphics, sign } = lineDecorations(buf, line, buf.lineStart(line), text);
-  return { line, text, decos, virtual, lineFaces, images, graphics, sign: opts.signChars ? sign : null, ...lineChrome(line, opts) };
+  const { decos, virtual, lineFaces, images, graphics, sign, tableRow } = lineDecorations(buf, line, buf.lineStart(line), text);
+  return { line, text, decos, virtual, lineFaces, images, graphics, sign: opts.signChars ? sign : null, tableRow, ...lineChrome(line, opts) };
 }
 
 /** The parts of a line that depend on where the cursor is (see patchLine). */
@@ -331,6 +379,7 @@ function lineChrome(line, { numberChars, gutterPx, numbers, pointLine, hl }) {
  */
 const lineSignature = (d) => JSON.stringify([
   d.text, d.decos, d.virtual, d.lineFaces, d.images.map((im) => im.src), d.graphics, d.sign && [d.sign.text, d.sign.face],
+  d.tableRow ?? null,
   d.images.length ? [d.line, d.gutterPx] : null, // the image block's indent and cache keys use them
 ]);
 
@@ -363,7 +412,7 @@ function buildLine(d, win, wrapped) {
     g.append(s, el.pmNumber);
   }
   el.appendChild(g);
-  el.appendChild(renderLineText(d.text, d.decos, d.virtual, d.graphics));
+  el.appendChild(renderLineText(d.text, d.decos, d.virtual, d.graphics, d.tableRow));
   if (wrapped && d.images.length) {
     el.classList.add('has-images');
     el.appendChild(imageBlock(win, d.images, d.gutterPx, d.line));
@@ -532,14 +581,14 @@ function imageBlock(win, images, gutterPx, line) {
 // Measurement helpers
 
 /** DOM text position of UTF-16 column `col` inside a rendered .lt element. */
-function domPosition(lt, col) {
+function domPosition(lt, col, preferStart = false) {
   let remaining = col;
   const walker = document.createTreeWalker(lt, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => (n.parentElement?.closest('[data-virtual]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
   let last = null;
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (remaining <= n.length) return { node: n, offset: remaining };
+    if (remaining < n.length || (!preferStart && remaining === n.length)) return { node: n, offset: remaining };
     remaining -= n.length;
     last = n;
   }
@@ -608,10 +657,16 @@ export function offsetFromEvent(win, e) {
         if (lt && lt.contains(r.startContainer)) {
           const text = buf.lineText(lineNum);
           let col = 0;
+          const isText = r.startContainer.nodeType === Node.TEXT_NODE;
+          const cellEl = !isText ? r.startContainer.closest?.('.agent-table-cell') : null;
           const walker = document.createTreeWalker(lt, NodeFilter.SHOW_TEXT);
           for (let n = walker.nextNode(); n; n = walker.nextNode()) {
             const virtual = n.parentElement?.closest('[data-virtual]');
             if (n === r.startContainer) { if (!virtual) col += r.startOffset; break; } // a click on display text lands next to it
+            if (!isText) {
+              if (cellEl && n.parentElement?.classList.contains('agent-table-sep') && cellEl.contains(n)) break;
+              if (r.comparePoint(n, 0) >= 0) break;
+            }
             if (!virtual) col += n.length;
           }
           return buf.lineStart(lineNum) + Math.min(col, text.length);
@@ -929,9 +984,11 @@ export function renderView(win, selected, point) {
     // A buffer can override the shape (terminals keep a block cursor in insert state).
     const shape = (state !== 'inactive' && buf.cursorShape) || ({ insert: 'bar', replace: 'underline', operator: 'underline', inactive: 'hollow' }[state] ?? 'block');
 
-    const { cx, cy, w } = wrapped
+    const geom = wrapped
       ? wrappedCursorGeometry(win, buf, pos, lineText, tabWidth, gutterPx)
-      : (() => { const geom = columnGeometry(win, buf, pos.line, pos.col, tabWidth); return { cx: gutterPx + geom.x, cy: pos.line * lh, w: geom.w }; })();
+      : (() => { const g0 = columnGeometry(win, buf, pos.line, pos.col, tabWidth); return { cx: gutterPx + g0.x, cy: pos.line * lh, w: g0.w, h: lh, fontEl: null }; })();
+    const { cx, cy, w } = geom;
+    const chH = geom.h || lh;
     patch?.();
     patch = null;
 
@@ -946,10 +1003,10 @@ export function renderView(win, selected, point) {
     if (wrapped) {
       const marginPx = margin * lh;
       // On the last screen row, the bottom padding (view-bottom-padding) comes into view too.
-      const onLastRow = padPx && contentH - (cy + lh) <= padPx + 1;
+      const onLastRow = padPx && contentH - (cy + chH) <= padPx + 1;
       const want = (pad) => {
         let t = g.scrollTop;
-        const bottom = cy + lh + Math.max(marginPx, pad && onLastRow ? padPx : 0);
+        const bottom = cy + chH + Math.max(marginPx, pad && onLastRow ? padPx : 0);
         if (cy - marginPx < t) t = cy - marginPx;
         else if (bottom > t + viewH) t = bottom - viewH;
         return Math.max(0, Math.min(t, g.maxTop));
@@ -979,10 +1036,23 @@ export function renderView(win, selected, point) {
     const className = `cursor cursor-${shape} state-${state}`;
     if (cursor.className !== className) cursor.className = className;
     if (cursor.textContent !== text) cursor.textContent = text;
+    if (buf.mixedFonts && geom.fontEl && typeof getComputedStyle === 'function') {
+      const cs = getComputedStyle(geom.fontEl);
+      setStyle(cursor, 'font-family', cs.fontFamily);
+      setStyle(cursor, 'font-size', cs.fontSize);
+      setStyle(cursor, 'font-weight', cs.fontWeight);
+      setStyle(cursor, 'font-style', cs.fontStyle);
+    } else {
+      setStyle(cursor, 'font-family', '');
+      setStyle(cursor, 'font-size', '');
+      setStyle(cursor, 'font-weight', '');
+      setStyle(cursor, 'font-style', '');
+    }
     setStyle(cursor, 'width', `${Math.max(w, 2)}px`);
-    setStyle(cursor, 'height', `${lh}px`);
+    setStyle(cursor, 'height', `${chH}px`);
+    setStyle(cursor, 'line-height', `${chH}px`);
     setStyle(cursor, 'transform', `translate(${cx}px, ${cy}px)`);
-    win.cursorBox = { x: cx, y: cy, w: Math.max(w, 2), h: lh };
+    win.cursorBox = { x: cx, y: cy, w: Math.max(w, 2), h: chH };
   }
   patch?.();
 
@@ -1008,45 +1078,64 @@ function scheduleGrowRange(win) {
   else setTimeout(grow, 50);
 }
 
-/** Cursor position in a wrapped buffer, measured from the laid-out line: { cx, cy, w }. */
+/** Cursor position in a wrapped buffer, measured from the laid-out line: { cx, cy, w, h, fontEl }. */
 function wrappedCursorGeometry(win, buf, pos, lineText, tabWidth, gutterPx) {
   const { cw, lh } = viewMetrics(buf);
   const body = win.bodyEl;
   const lineEl = win.lineEls.get(pos.line);
   const fallback = () => {
     const geom = columnGeometry(win, buf, pos.line, pos.col, tabWidth);
-    return { cx: gutterPx + geom.x, cy: lineEl?.isConnected ? lineEl.offsetTop : pos.line * lh, w: geom.w };
+    const h = lineEl?.isConnected ? (lineEl.getBoundingClientRect().height || lh) : lh;
+    return { cx: gutterPx + geom.x, cy: lineEl?.isConnected ? lineEl.offsetTop : pos.line * lh, w: geom.w, h, fontEl: lineEl ?? null };
   };
   if (!lineEl?.isConnected) return fallback();
   const lt = lineEl.querySelector('.lt');
   if (!lt) return fallback();
   const bodyRect = body.getBoundingClientRect();
-  const at = (rect, w) => ({ cx: rect.left - bodyRect.left + body.scrollLeft, cy: rect.top - bodyRect.top + body.scrollTop, w });
-  const domPos = domPosition(lt, pos.col);
+  const at = (rect, w, h, fontEl = null) => ({
+    cx: rect.left - bodyRect.left + body.scrollLeft,
+    cy: rect.top - bodyRect.top + body.scrollTop,
+    w,
+    h: h || lh,
+    fontEl,
+  });
+  const domPos = domPosition(lt, pos.col, pos.col < lineText.length);
   if (!domPos) {
     // No real text, only display text (e.g. an agent's empty "❯ " input line): after it.
     if (lt.lastElementChild?.dataset.virtual) {
       const r = lt.lastElementChild.getBoundingClientRect();
-      return at({ left: r.right, top: r.top }, cw);
+      return at({ left: r.right, top: r.top }, cw, r.height || lh, lt);
     }
+    const r = lt.getBoundingClientRect();
+    const cs = typeof getComputedStyle === 'function' ? getComputedStyle(lt) : null;
+    const inset = cs ? (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0) : 0;
+    if (r.height) return at({ left: r.left + inset, top: r.top }, cw, r.height, lt);
     return fallback();
   }
+  const fontEl = domPos.node.parentElement ?? lt;
   const range = document.createRange();
   range.setStart(domPos.node, domPos.offset);
   range.setEnd(domPos.node, domPos.offset);
-  const insertRect = range.getBoundingClientRect();
-  if (pos.col >= lineText.length) return at(insertRect, cw); // end of line: the insertion point
-  const next = domPosition(lt, pos.col + 1);
-  if (!next) return at(insertRect, cw);
+  let insertRect = range.getBoundingClientRect();
+  if (!insertRect.height && domPos.offset > 0) {
+    range.setStart(domPos.node, domPos.offset - 1);
+    range.setEnd(domPos.node, domPos.offset);
+    const prev = range.getBoundingClientRect();
+    if (prev.height) insertRect = { left: prev.right, top: prev.top, height: prev.height };
+    range.setStart(domPos.node, domPos.offset);
+  }
+  if (pos.col >= lineText.length) return at(insertRect, cw, insertRect.height || lh, fontEl); // end of line: the insertion point
+  const next = domPosition(lt, pos.col + 1, false);
+  if (!next) return at(insertRect, cw, insertRect.height || lh, fontEl);
   range.setEnd(next.node, next.offset);
   // When a character wraps, getClientRects() can return several rects; the one with a
   // width is where the character actually appears.
   const rects = range.getClientRects();
-  if (!rects.length) return at(insertRect, cw);
+  if (!rects.length) return at(insertRect, cw, insertRect.height || lh, fontEl);
   let charRect = null;
   for (const r of rects) if (r.width > 0) { charRect = r; break; }
   charRect ??= rects[rects.length - 1];
-  return at(charRect, charRect.width || cw);
+  return at(charRect, charRect.width || cw, charRect.height || insertRect.height || lh, fontEl);
 }
 
 /**
