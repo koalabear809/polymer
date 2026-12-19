@@ -184,7 +184,7 @@ export function eventInSignColumn(win, e) {
 }
 
 /** Width of the gutter (line numbers + fringe) in px. */
-function gutterPixels(buf) {
+export function gutterPixels(buf) {
   return gutterWidthChars(buf) * viewMetrics(buf).cw + FRINGE;
 }
 
@@ -811,7 +811,9 @@ export function renderView(win, selected, point) {
 
   let pos = buf.posAt(point);
   // (A size change, e.g. a horizontal scrollbar appearing, can also hide the cursor.)
-  const pointMoved = win.lastPoint !== point || win.lastTextVersion !== buf.textVersion || win.renderedBuffer !== buf || !!win.sizeChanged || rescaled;
+  const sizeChanged = !!win.sizeChanged;
+  const cursorMoved = win.lastPoint !== point || win.lastTextVersion !== buf.textVersion || win.renderedBuffer !== buf || rescaled;
+  const pointMoved = cursorMoved || sizeChanged;
   win.sizeChanged = false;
 
   if (win.renderedBuffer !== buf) setScroll(win, win.scrollTop ?? 0, 0);
@@ -952,8 +954,22 @@ export function renderView(win, selected, point) {
         else if (bottom > t + viewH) t = bottom - viewH;
         return Math.max(0, Math.min(t, g.maxTop));
       };
-      const reflowed = !userScrolled && win.cursorWasVisible && contentH !== win.lastContentH;
-      if (pointMoved || reflowed) setScroll(win, want(true), undefined);
+      const anchor = win.pendingScrollAnchor;
+      if (anchor) {
+        win.pendingScrollAnchor = null;
+        let target;
+        if (anchor.atBottom) {
+          target = Math.max(0, g.maxTop);
+        } else {
+          const el = win.lineEls?.get(anchor.line);
+          target = el ? Math.max(0, Math.min(el.offsetTop - anchor.pixelOffset, g.maxTop)) : g.scrollTop;
+        }
+        setScroll(win, target, undefined);
+      } else {
+        const reflowed = !userScrolled && win.cursorWasVisible && contentH !== win.lastContentH;
+        const follow = cursorMoved || (win.cursorWasVisible && (sizeChanged || reflowed));
+        if (follow) setScroll(win, want(true), undefined);
+      }
       cursorVisible = Math.abs(want(false) - g.scrollTop) < 1;
     }
 

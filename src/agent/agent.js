@@ -27,11 +27,16 @@ import {
   expandFileName, abbreviateFileName, pathInfo, basename, asDirectory, makeDirectory, writeTextFile, listDirectory,
 } from '../core/files.js';
 import { AcpClient } from './acp.js';
-import { viewMetrics, fillColumnLimit } from '../core/view.js';
+import { viewMetrics, fillColumnLimit, gutterPixels } from '../core/view.js';
 import { highlightSnippet, snippetGeneration } from '../syntax/treesit.js';
 import { renderMarkdown } from './markdown.js';
 import { imageMimeType } from '../commands/image.js';
 import { toBase64 } from '../core/clipboard.js';
+import { visualColumn, columnForVisual, charWidth } from '../core/width.js';
+import {
+  deftextobject, defmotion, enterVisual, vimState, updateVisualOverlays,
+} from '../vim/core.js';
+import { storeRegister } from '../vim/registers.js';
 import { defineCompletionBackend } from '../completion/completion.js';
 
 defvar('agent-definitions', {
@@ -207,9 +212,10 @@ function windowColumns(b) {
   const win = windowList().find((w) => w.buffer === b && w.bodyEl?.clientWidth) ?? windowList().find((w) => w.buffer === b);
   const px = win?.bodyEl?.clientWidth;
   const { cw } = viewMetrics(b);
-  const cols = px && cw ? Math.max(20, Math.floor(px / cw) - 2) : 100;
+  const usable = px && cw ? px - gutterPixels(b) : 0;
+  const cols = usable > 0 && cw ? Math.max(20, Math.floor(usable / cw) - 1) : 100;
   const fill = fillColumnLimit(b);
-  return fill ? Math.min(cols, fill - 2) : cols;
+  return fill ? Math.min(cols, fill - 1) : cols;
 }
 
 /** Column to hard-wrap agent text at (null if disabled). */
@@ -484,6 +490,7 @@ function render(b) {
       lines.push(seg.text);
       const m = decos ? { ...extra, decos } : { ...extra };
       if (images?.length && k === segs.length - 1) m.images = images; // pictures go under the last row
+      if (m.table && segs.length > 1) delete m.table;
       meta.push(m);
     });
   };
@@ -529,7 +536,13 @@ function render(b) {
     } else if (item.type === 'assistant') {
       for (const l of assistantMarkdown(b, item, wrapAt ?? windowColumns(b))) {
         const images = l.decos.filter((d) => d.picture).map((d) => ({ src: markdownImageUrl(b, d.url), alt: d.alt })).filter((im) => im.src);
-        push(l.text, { decos: l.decos, item, images, ...(l.lineFace ? { lineFace: l.lineFace } : {}) });
+        push(l.text, {
+          decos: l.decos,
+          item,
+          images,
+          ...(l.lineFace ? { lineFace: l.lineFace } : {}),
+          ...(l.table ? { table: l.table } : {}),
+        });
       }
     } else if (item.type === 'image') {
       const src = item.data ? imageUrl(a, item) : null;
@@ -660,10 +673,113 @@ function shiftUndo(b, from, delta) {
   if (b.undoGroup) move(b.undoGroup);
 }
 
+/** Capture a logical anchor for `line` so redraws can keep point and viewport aligned. */
+function captureLineAnchor(b, line) {
+  const meta = b.agent?.meta;
+  const m = meta?.[line];
+  if (m?.table?.kind === 'row') {
+    return {
+      kind: 'table',
+      item: m.item,
+      tableId: m.table.id,
+      row: m.table.row,
+      rowLine: m.table.rowLine,
+    };
+  }
+  if (m?.item) {
+    let first = line;
+    while (first > 0 && meta[first - 1]?.item === m.item) first--;
+    return { kind: 'item', item: m.item, offset: line - first, text: b.lineText(line).slice(0, 80) };
+  }
+  return { kind: 'line', line, text: b.lineText(line).slice(0, 80) };
+}
+
+/** Find the best matching buffer line in the new `meta` for a captured anchor. */
+function resolveLineAnchor(b, anchor) {
+  const meta = b.agent?.meta;
+  if (!anchor || !meta?.length) return 0;
+  if (anchor.kind === 'table') {
+    let fallback = -1;
+    for (let l = 0; l < meta.length; l++) {
+      const m = meta[l];
+      if (m?.item === anchor.item && m?.table?.id === anchor.tableId && m?.table?.kind === 'row' && m?.table?.row === anchor.row) {
+        if (m.table.rowLine === anchor.rowLine) return l;
+        if (fallback < 0) fallback = l;
+      }
+    }
+    if (fallback >= 0) return fallback;
+  }
+  if (anchor.kind === 'item') {
+    const idxs = [];
+    for (let l = 0; l < meta.length; l++) if (meta[l]?.item === anchor.item) idxs.push(l);
+    if (idxs.length) {
+      if (anchor.text) {
+        let best = -1;
+        let bestDist = Infinity;
+        for (let k = 0; k < idxs.length; k++) {
+          if (b.lineText(idxs[k]).slice(0, 80) === anchor.text) {
+            const dist = Math.abs(k - anchor.offset);
+            if (dist < bestDist) { bestDist = dist; best = idxs[k]; }
+          }
+        }
+        if (best >= 0) return best;
+      }
+      return idxs[Math.max(0, Math.min(idxs.length - 1, anchor.offset))];
+    }
+  }
+  return Math.max(0, Math.min(b.lineCount - 1, anchor.line ?? 0));
+}
+
+/** Snapshot each visible window's scroll position relative to the rendered content. */
+function captureScrollAnchors(b) {
+  const anchors = [];
+  for (const win of windowList()) {
+    if (win.buffer !== b || !win.bodyEl?.clientHeight) continue;
+    const body = win.bodyEl;
+    const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight);
+    const atBottom = maxScroll > 0 && maxScroll - body.scrollTop <= 4;
+    if (atBottom) {
+      anchors.push({ win, atBottom: true });
+      continue;
+    }
+    let topLine = -1;
+    let topOffset = 0;
+    if (win.lineEls?.size) {
+      let bestTop = Infinity;
+      for (const [line, el] of win.lineEls) {
+        const bottom = el.offsetTop + el.offsetHeight;
+        if (bottom > body.scrollTop + 0.5 && el.offsetTop < bestTop) {
+          bestTop = el.offsetTop;
+          topLine = line;
+          topOffset = el.offsetTop - body.scrollTop;
+        }
+      }
+    }
+    if (topLine < 0) {
+      const { lh } = viewMetrics(b);
+      topLine = Math.max(0, Math.min(b.lineCount - 1, Math.floor(body.scrollTop / (lh || 20))));
+    }
+    anchors.push({ win, atBottom: false, anchor: captureLineAnchor(b, topLine), pixelOffset: topOffset });
+  }
+  return anchors;
+}
+
+/** Set win.pendingScrollAnchor synchronously so view.js restores scroll in the same frame without jumping to point. */
+function applyScrollAnchors(b, anchors) {
+  for (const { win, atBottom, anchor, pixelOffset } of anchors) {
+    if (win.buffer !== b) continue;
+    win.pendingScrollAnchor = atBottom
+      ? { atBottom: true }
+      : { atBottom: false, line: resolveLineAnchor(b, anchor), pixelOffset };
+  }
+}
+
 /** Redraw the read-only part, leaving the input alone. Only the changed tail is replaced. */
 function redraw(b) {
   const a = b.agent;
   if (!a || !b.live || !b.readOnlyBefore) return;
+  const scrollAnchors = captureScrollAnchors(b);
+  a.lastColumns = windowColumns(b);
   const { transcript, meta, headerLine } = render(b);
   document.documentElement.style.setProperty('--agent-gap', String(getVarOr('agent-blank-line-height', 1, b)));
   const inputStart = b.readOnlyBefore.pos;
@@ -671,23 +787,35 @@ function redraw(b) {
   let i = 0;
   const n = Math.min(old.length, transcript.length);
   while (i < n && old.charCodeAt(i) === transcript.charCodeAt(i)) i++;
-  // Keep point where the user had it.
+  // Keep point anchored to the same logical content (input offset, table cell, or message line).
   const pt = b.point.pos;
   const inInput = pt >= inputStart;
   const fromEnd = b.length - pt;
   const before = pt < i ? null : b.posAt(pt);
+  const pointAnchor = !inInput && before ? captureLineAnchor(b, before.line) : null;
+  const pointCell = !inInput && before ? tableCellAt(b, pt) : null;
   if (i < old.length || i < transcript.length) {
     b.replaceText(i, inputStart, transcript.slice(i), { inhibitReadOnly: true, undo: false });
   }
   b.readOnlyBefore.set(transcript.length);
   if (transcript.length !== inputStart) shiftUndo(b, inputStart, transcript.length - inputStart);
   a.meta = meta;
-  if (inInput) b.point.set(b.length - fromEnd);
-  else if (before) b.point.set(b.offsetAt(before.line, before.col));
-  
+  if (inInput) {
+    b.point.set(b.length - fromEnd);
+  } else if (pointAnchor) {
+    const newLine = resolveLineAnchor(b, pointAnchor);
+    let newCol = before.col;
+    if (pointCell && !pointCell.onBorder) {
+      const c = meta[newLine]?.table?.cols?.[pointCell.colIndex];
+      if (c) newCol = Math.max(c.textFrom, Math.min(c.textTo > c.textFrom ? c.textTo - 1 : c.textFrom, before.col));
+    }
+    b.point.set(b.offsetAt(newLine, newCol));
+  }
+
   // Window redisplay shows it in whichever windows display this buffer.
   b.headerLine = headerLine;
 
+  if (i < old.length || i < transcript.length) applyScrollAnchors(b, scrollAnchors);
   b.touch();
   updateSpinner(b);
   runHooks('agent-redraw-hook', b);
@@ -706,10 +834,25 @@ function updateSpinner(b) {
   }
 }
 
-// Re-wrap when the window changes size.
-const redrawAllAgents = () => { for (const x of bufferList({ all: true })) if (x.agent && !x.agent.dead) scheduleRedraw(x); };
+// Re-wrap immediately when the window changes size (frame resize, split drag, sidebar resize, zoom).
+const redrawAllAgents = () => {
+  for (const x of bufferList({ all: true })) {
+    if (x.agent && !x.agent.dead && windowList().some((w) => w.buffer === x && w.bodyEl?.clientWidth)) {
+      scheduleRedraw(x);
+    }
+  }
+};
 addHook('window-configuration-change-hook', redrawAllAgents);
 addHook('text-scale-mode-hook', redrawAllAgents); // zooming changes the columns that fit
+addHook('post-redisplay-hook', function agentRefitColumns() {
+  for (const b of bufferList({ all: true })) {
+    const a = b.agent;
+    if (!a || a.dead || a.redrawPending) continue;
+    const win = windowList().find((w) => w.buffer === b && w.bodyEl?.clientWidth);
+    if (!win) continue;
+    if (windowColumns(b) !== a.lastColumns) scheduleRedraw(b);
+  }
+});
 if (typeof window !== 'undefined') window.addEventListener('resize', redrawAllAgents);
 
 function scheduleRedraw(b) {
@@ -1643,10 +1786,262 @@ function toggleFold(b, item) {
   redrawAt(b, item);
 }
 
-defcommand('agent-tab', { doc: 'TAB: toggle the thinking or command section at point when point is in the transcript; indent in the input.' }, () => {
+defcommand('agent-tab', { doc: 'TAB: move to the next table cell or toggle the section at point in the transcript; indent in the input.' }, () => {
   const b = requireAgent();
-  if (b.point.pos < b.readOnlyBefore.pos) return call('agent-toggle-thought');
+  if (b.point.pos < b.readOnlyBefore.pos) return call('agent-tab-normal');
   return call('indent-for-tab-command');
+});
+
+// ---------------------------------------------------------------------------
+// Table navigation & cell selection
+
+/** Collect the contiguous line span and logical rows of the table at `line`. */
+function tableBoundsAt(meta, line) {
+  const target = meta[line];
+  if (!target?.table) return null;
+  const { item, table } = target;
+  const matches = (l) => meta[l]?.item === item && meta[l]?.table?.id === table.id;
+  let start = line;
+  while (start > 0 && matches(start - 1)) start--;
+  let end = line;
+  while (end + 1 < meta.length && matches(end + 1)) end++;
+  const rows = [];
+  for (let l = start; l <= end; l++) {
+    const t = meta[l].table;
+    if (t.kind === 'row' && t.rowLine === 0) {
+      rows.push([l, Math.min(end, l + t.rowEndOffset)]);
+    }
+  }
+  return { start, end, rows, colCount: table.colCount };
+}
+
+function columnIndexAt(cols, col) {
+  if (!cols?.length) return 0;
+  for (let k = 0; k < cols.length; k++) {
+    if (col <= cols[k].innerTo) return k;
+  }
+  return cols.length - 1;
+}
+
+/**
+ * Inspect the table cell under `pos` (default: point), or null outside a rendered table.
+ * Returns { start, end, rows, colCount, rowIndex, rowStart, rowEnd, colIndex, onBorder }.
+ */
+export function tableCellAt(b, pos = b.point.pos) {
+  const meta = b.agent?.meta;
+  if (!meta?.length) return null;
+  const { line, col } = b.posAt(pos);
+  const t = meta[line]?.table;
+  if (!t) return null;
+  const bounds = tableBoundsAt(meta, line);
+  if (!bounds?.rows.length) return null;
+  if (t.kind === 'row') {
+    const rowStart = line + t.rowStartOffset;
+    const rowEnd = Math.min(bounds.end, line + t.rowEndOffset);
+    const rowIndex = bounds.rows.findIndex(([s]) => s === rowStart);
+    if (rowIndex < 0) return null;
+    return {
+      ...bounds,
+      rowIndex,
+      rowStart,
+      rowEnd,
+      colIndex: columnIndexAt(t.cols, col),
+      onBorder: false,
+    };
+  }
+  // On a horizontal border line: pick nearest row below, else last row above.
+  let rowIndex = bounds.rows.findIndex(([s]) => s > line);
+  if (rowIndex < 0) rowIndex = bounds.rows.length - 1;
+  const [rowStart, rowEnd] = bounds.rows[rowIndex];
+  const rowCols = meta[rowStart].table.cols;
+  return {
+    ...bounds,
+    rowIndex,
+    rowStart,
+    rowEnd,
+    colIndex: columnIndexAt(rowCols, col),
+    onBorder: true,
+  };
+}
+
+/** UTF-16 offset of the last character whose visual end column is <= `endV`. */
+function colAtVisualEnd(lineText, endV, tw) {
+  let v = 0;
+  let i = 0;
+  let last = 0;
+  while (i < lineText.length) {
+    const c = lineText.charCodeAt(i);
+    let w;
+    let step = 1;
+    if (c === 9) w = tw - (v % tw);
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < lineText.length) { w = charWidth(lineText.codePointAt(i)); step = 2; }
+    else w = charWidth(c);
+    if (v + w > endV) break;
+    last = i;
+    v += w;
+    i += step;
+  }
+  return last;
+}
+
+function makeBlockRange(b, startLine, endLine, startV, endV) {
+  const tw = getVarOr('tab-width', 4, b);
+  const anchor = b.offsetAt(startLine, columnForVisual(b.lineText(startLine), startV, tw));
+  const endCol = endV > startV ? colAtVisualEnd(b.lineText(endLine), endV, tw) : columnForVisual(b.lineText(endLine), startV, tw);
+  const point = b.offsetAt(endLine, endCol);
+  const from = b.offsetAt(startLine, columnForVisual(b.lineText(startLine), startV, tw));
+  const to = b.offsetAt(endLine, columnForVisual(b.lineText(endLine), endV, tw));
+  return { type: 'block', startLine, endLine, startV, endV, from, to, anchor, point };
+}
+
+/**
+ * Range for the table cell at `pos`.
+ * - inner = true: trimmed text (char range on one line, tight block range when wrapped across lines)
+ * - inner = false: full padded cell box between vertical borders across the logical row
+ */
+export function tableCellRange(b, pos = b.point.pos, inner = true) {
+  const cell = tableCellAt(b, pos);
+  if (!cell) return null;
+  const meta = b.agent.meta;
+  const tw = getVarOr('tab-width', 4, b);
+  const { rowStart, rowEnd, colIndex } = cell;
+
+  if (!inner) {
+    if (rowStart === rowEnd) {
+      const c = meta[rowStart].table.cols[colIndex];
+      return { type: 'char', from: b.offsetAt(rowStart, c.innerFrom), to: b.offsetAt(rowStart, c.innerTo) };
+    }
+    const c0 = meta[rowStart].table.cols[colIndex];
+    const startV = visualColumn(b.lineText(rowStart), c0.innerFrom, tw);
+    const endV = visualColumn(b.lineText(rowStart), c0.innerTo, tw);
+    return makeBlockRange(b, rowStart, rowEnd, startV, endV);
+  }
+
+  const textLines = [];
+  for (let l = rowStart; l <= rowEnd; l++) {
+    const c = meta[l]?.table?.cols?.[colIndex];
+    if (c && c.textTo > c.textFrom) textLines.push({ line: l, col: c });
+  }
+  if (!textLines.length) {
+    const c = meta[rowStart].table.cols[colIndex];
+    const fromCol = c.contentTo > c.contentFrom ? c.contentFrom : c.innerFrom;
+    const toCol = c.contentTo > c.contentFrom ? c.contentTo : c.innerTo;
+    return { type: 'char', from: b.offsetAt(rowStart, fromCol), to: b.offsetAt(rowStart, toCol) };
+  }
+  if (textLines.length === 1) {
+    const { line, col } = textLines[0];
+    return { type: 'char', from: b.offsetAt(line, col.textFrom), to: b.offsetAt(line, col.textTo) };
+  }
+  let startV = Infinity;
+  let endV = 0;
+  for (const { line, col } of textLines) {
+    const lt = b.lineText(line);
+    startV = Math.min(startV, visualColumn(lt, col.textFrom, tw));
+    endV = Math.max(endV, visualColumn(lt, col.textTo, tw));
+  }
+  return makeBlockRange(b, textLines[0].line, textLines.at(-1).line, startV, endV);
+}
+
+/** Clean, unwrapped text of the logical table cell at `pos`. */
+export function tableCellText(b, pos = b.point.pos) {
+  const cell = tableCellAt(b, pos);
+  if (!cell) return null;
+  const meta = b.agent.meta;
+  const parts = [];
+  for (let l = cell.rowStart; l <= cell.rowEnd; l++) {
+    const c = meta[l]?.table?.cols?.[cell.colIndex];
+    if (c && c.textTo > c.textFrom) parts.push(b.lineText(l).slice(c.textFrom, c.textTo));
+  }
+  return parts.join(' ');
+}
+
+/** Target offset moving `delta * count` cells (wrapping within the table), or null outside a table. */
+export function moveTableCell(b, delta, count = 1) {
+  const cell = tableCellAt(b);
+  if (!cell) return null;
+  const total = cell.rows.length * cell.colCount;
+  if (!total) return null;
+  let next;
+  if (cell.onBorder) {
+    const line = b.lineAt();
+    if (delta > 0) {
+      const below = cell.rows.findIndex(([s]) => s > line);
+      const targetRow = below >= 0 ? below : 0;
+      next = targetRow * cell.colCount + Math.max(0, count - 1);
+    } else {
+      let above = -1;
+      for (let i = cell.rows.length - 1; i >= 0; i--) {
+        if (cell.rows[i][1] < line) { above = i; break; }
+      }
+      const targetRow = above >= 0 ? above : cell.rows.length - 1;
+      next = (targetRow + 1) * cell.colCount - 1 - Math.max(0, count - 1);
+    }
+    next = ((next % total) + total) % total;
+  } else {
+    const curIdx = cell.rowIndex * cell.colCount + cell.colIndex;
+    next = (((curIdx + delta * count) % total) + total) % total;
+  }
+  const targetRow = Math.floor(next / cell.colCount);
+  const targetCol = next % cell.colCount;
+  const targetLine = cell.rows[targetRow][0];
+  const c = b.agent.meta[targetLine].table.cols[targetCol];
+  return b.offsetAt(targetLine, c.textFrom);
+}
+
+/** Target offset moving `delta * count` logical rows in the same column, or null at edges / outside a table. */
+export function moveTableRow(b, delta, count = 1) {
+  const cell = tableCellAt(b);
+  if (!cell) return null;
+  const targetRow = Math.max(0, Math.min(cell.rows.length - 1, cell.rowIndex + delta * count));
+  if (targetRow === cell.rowIndex && !cell.onBorder) return null;
+  const targetLine = cell.rows[targetRow][0];
+  const c = b.agent.meta[targetLine].table.cols[cell.colIndex];
+  return b.offsetAt(targetLine, c.textFrom);
+}
+
+deftextobject('agent-inner-table-cell', { doc: 'Inner Markdown table cell text (ic).' }, (_count, { buf, start }) => tableCellRange(buf, start, true));
+deftextobject('agent-a-table-cell', { doc: 'Full Markdown table cell slot between vertical borders (ac).' }, (_count, { buf, start }) => tableCellRange(buf, start, false));
+
+defmotion('agent-table-next-cell', { type: 'exclusive', doc: 'Jump to the next table cell (TAB / ]c).' }, (count, { buf }) => moveTableCell(buf, 1, count ?? 1));
+defmotion('agent-table-prev-cell', { type: 'exclusive', doc: 'Jump to the previous table cell (S-TAB / [c).' }, (count, { buf }) => moveTableCell(buf, -1, count ?? 1));
+defmotion('agent-table-next-row', { type: 'exclusive', doc: 'Jump to the same column in the next logical table row (]r).' }, (count, { buf }) => moveTableRow(buf, 1, count ?? 1));
+defmotion('agent-table-prev-row', { type: 'exclusive', doc: 'Jump to the same column in the previous logical table row ([r).' }, (count, { buf }) => moveTableRow(buf, -1, count ?? 1));
+
+defcommand('agent-table-select-cell', { doc: 'Visually select the entire table cell at point.' }, () => {
+  const b = requireAgent();
+  const r = tableCellRange(b, b.point.pos, true);
+  if (!r) throw userError('Not in a table');
+  if (r.type === 'block') {
+    enterVisual(b, 'block', r.anchor);
+    const v = vimState(b).visual;
+    v.toEol = false;
+    b.goto(r.point);
+    updateVisualOverlays(b);
+  } else {
+    enterVisual(b, 'char', r.from);
+    b.goto(Math.max(r.from, r.to - 1));
+    updateVisualOverlays(b);
+  }
+});
+
+defcommand('agent-table-copy-cell', { doc: 'Copy the unwrapped text of the table cell at point.' }, () => {
+  const b = requireAgent();
+  const text = tableCellText(b, b.point.pos);
+  if (text === null) throw userError('Not in a table');
+  storeRegister('"', text, 'char', 'yank');
+  message('Copied cell: %s', text.length > 60 ? `${text.slice(0, 59)}…` : text);
+});
+
+defcommand('agent-tab-normal', { doc: 'TAB in agent normal mode: next table cell inside a table, otherwise toggle the section at point.' }, () => {
+  const b = requireAgent();
+  if (tableCellAt(b)) return call('agent-table-next-cell');
+  return call('agent-toggle-thought');
+});
+
+defcommand('agent-backtab-normal', { doc: 'S-TAB in agent normal mode: previous table cell inside a table, otherwise toggle all sections.' }, () => {
+  const b = requireAgent();
+  if (tableCellAt(b)) return call('agent-table-prev-cell');
+  return call('agent-toggle-all-thoughts');
 });
 
 // Clicking the ▾/▸ marker of a thinking or command section toggles it.
@@ -1956,10 +2351,20 @@ defineKey({ keymaps: 'agent-mode-map', states: 'insert' }, {
 });
 defineKey({ keymaps: 'agent-mode-map', states: 'normal' }, {
   'RET': 'agent-return',
-  'TAB': 'agent-toggle-thought',
-  'S-TAB': 'agent-toggle-all-thoughts',
+  'TAB': 'agent-tab-normal',
+  'S-TAB': 'agent-backtab-normal',
   'z a': 'agent-toggle-thought',
   'z A': 'agent-toggle-all-thoughts',
+});
+defineKey({ keymaps: 'agent-mode-map', states: ['operator', 'visual'] }, {
+  'i c': 'agent-inner-table-cell',
+  'a c': 'agent-a-table-cell',
+});
+defineKey({ keymaps: 'agent-mode-map', states: ['normal', 'visual', 'operator'] }, {
+  '] c': 'agent-table-next-cell',
+  '[ c': 'agent-table-prev-cell',
+  '] r': 'agent-table-next-row',
+  '[ r': 'agent-table-prev-row',
 });
 defineKey({ keymaps: 'agent-mode-map', states: ['normal', 'insert'] }, {
   'C-c t': 'agent-toggle-thought',

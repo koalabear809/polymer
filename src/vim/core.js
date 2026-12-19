@@ -280,14 +280,25 @@ async function runTextObject(name) {
     const count = combinedCount(p.count, prefix.count) ?? 1;
     const r = await fn(count, { buf: b, start: b.point.pos });
     if (!r) { cancelOperator(b); throw motionFailed(); }
-    // Line objects give `to` as the end of their last line.
-    const range = r.type === 'line' ? lineRange(b, b.lineAt(r.from), b.lineAt(r.to)) : charRange(r.from, r.to);
+    // Line objects give `to` as the end of their last line; block objects pass through as-is.
+    const range = r.type === 'line'
+      ? lineRange(b, b.lineAt(r.from), b.lineAt(r.to))
+      : r.type === 'block'
+        ? r
+        : charRange(r.from, r.to);
     return applyOperator(b, p, range);
   }
   if (b.state === 'visual') {
     const r = await fn(prefix.count ?? 1, { buf: b, start: b.point.pos, visual: visualRange(b) });
     if (!r) throw motionFailed();
     const v = vimState(b).visual;
+    if (r.type === 'block') {
+      v.type = 'block';
+      v.toEol = false;
+      v.anchor.set(r.anchor ?? r.from);
+      b.goto(r.point ?? Math.max(r.from, r.to - 1));
+      return;
+    }
     if (r.type === 'line' && v.type === 'char') v.type = 'line';
     v.anchor.set(r.from);
     b.goto(r.type === 'line' ? r.to : Math.max(r.from, r.to - 1));

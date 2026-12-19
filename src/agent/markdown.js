@@ -248,7 +248,7 @@ function fitWidths(natural, words, room) {
  * have the agent-table line face (rows as tall as the border characters, so they join up)
  * and wide glyphs the agent-wide face (exactly two cells, so emoji don't push borders out).
  */
-function renderTable(rows, aligns, columns) {
+function renderTable(rows, aligns, columns, tableId = 0) {
   const n = Math.max(aligns.length, ...rows.map((r) => r.length));
   const cells = rows.map((r) => Array.from({ length: n }, (_, k) => {
     const c = renderInline(r[k] ?? '');
@@ -258,25 +258,30 @@ function renderTable(rows, aligns, columns) {
   const words = Array.from({ length: n }, (_, k) => Math.max(1, ...cells.flatMap((r) => r[k].text.split(/\s+|(?<=[/\-])/).map(displayWidth))));
   const widths = columns ? fitWidths(natural, words, columns - (3 * n + 1)) : natural;
   if (!widths) return null;
-  const line = (text, decos) => ({ text, decos, lineFace: 'agent-table' });
+  const line = (text, decos, table) => ({ text, decos, lineFace: 'agent-table', table });
   const border = (l, m, r) => {
     const text = l + widths.map((w) => '─'.repeat(w + 2)).join(m) + r;
-    return line(text, [{ from: 0, to: text.length, face: 'agent-table-border' }]);
+    return line(text, [{ from: 0, to: text.length, face: 'agent-table-border' }], {
+      id: tableId, kind: 'border', colCount: n, rowCount: rows.length,
+    });
   };
   // A row as display lines: each cell wrapped to its column, padded to the tallest cell.
-  const row = (r, header) => {
+  const row = (r, header, rowIndex) => {
     const wrapped = r.map((c, k) => wrapRanges(c.text, widths[k]));
     const height = Math.max(...wrapped.map((w) => w.length));
     const lines = [];
     for (let li = 0; li < height; li++) {
       let text = '│';
       const decos = [{ from: 0, to: 1, face: 'agent-table-border' }];
+      const cols = [];
       r.forEach((c, k) => {
         const [s, e] = wrapped[k][li] ?? [0, 0];
         const part = c.text.slice(s, e);
         const room = widths[k] - displayWidth(part);
         const left = aligns[k] === 'right' ? room : aligns[k] === 'center' ? Math.floor(room / 2) : 0;
-        const at = text.length + 1 + left;
+        const innerFrom = text.length;
+        const contentFrom = innerFrom + 1;
+        const at = contentFrom + left;
         for (const d of c.decos) {
           const from = Math.max(d.from, s);
           const to = Math.min(d.to, e);
@@ -287,17 +292,34 @@ function renderTable(rows, aligns, columns) {
         }
         if (header && part) decos.push({ from: at, to: at + part.length, face: 'agent-bold' });
         text += ` ${' '.repeat(left)}${part}${' '.repeat(room - left)} │`;
-        decos.push({ from: text.length - 1, to: text.length, face: 'agent-table-border' });
+        const innerTo = text.length - 1;
+        const contentTo = innerTo - 1;
+        const textFrom = part ? at : contentFrom;
+        const textTo = part ? at + part.length : contentFrom;
+        cols.push({ innerFrom, innerTo, contentFrom, contentTo, textFrom, textTo });
+        decos.push({ from: innerTo, to: text.length, face: 'agent-table-border' });
       });
-      lines.push(line(text, decos));
+      lines.push(line(text, decos, {
+        id: tableId,
+        kind: 'row',
+        header,
+        row: rowIndex,
+        colCount: n,
+        rowCount: rows.length,
+        rowLine: li,
+        rowHeight: height,
+        rowStartOffset: li ? -li : 0,
+        rowEndOffset: height - 1 - li,
+        cols,
+      }));
     }
     return lines;
   };
-  const body = cells.slice(1).map((r) => row(r, false));
+  const body = cells.slice(1).map((r, idx) => row(r, false, idx + 1));
   const ruled = body.some((r) => r.length > 1);
   return [
     border('┌', '┬', '┐'),
-    ...row(cells[0], true),
+    ...row(cells[0], true, 0),
     border('├', '┼', '┤'),
     ...body.flatMap((r, k) => (ruled && k ? [border('├', '┼', '┤'), ...r] : r)),
     border('└', '┴', '┘'),
@@ -361,7 +383,8 @@ export function renderMarkdown(src, { highlight = () => null, columns = 80, raw 
       const rows = [splitRow(l)];
       let j = i + 2;
       while (j < lines.length && lines[j].includes('|') && lines[j].trim()) rows.push(splitRow(lines[j++]));
-      const table = renderTable(rows, aligns, columns);
+      const tableId = blockId + 1;
+      const table = renderTable(rows, aligns, columns, tableId);
       if (table) {
         emit(`table${++blockId}`, ...table);
         i = j - 1;
