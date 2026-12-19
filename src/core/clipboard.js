@@ -42,3 +42,22 @@ export async function readClipboardImage() {
 export async function imageFromBlob(blob) {
   return { mimeType: blob.type || 'image/png', data: toBase64(new Uint8Array(await blob.arrayBuffer())) };
 }
+
+/** Write an image ({ width, height, rgba, blob }) to the system clipboard. */
+export async function writeClipboardImage({ width, height, rgba, blob }) {
+  if (isTauri && width && height && rgba) {
+    try {
+      const arr = rgba instanceof Uint8Array ? Array.from(rgba) : Array.from(new Uint8Array(rgba));
+      await invoke('clipboard_write_image', { width, height, rgba: arr });
+      return;
+    } catch (e) {
+      // Fall back to web clipboard if running against a pre-rebuild backend.
+      if (!blob || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw e;
+    }
+  }
+  if (blob && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    return;
+  }
+  throw new Error('Clipboard image write is not supported in this environment');
+}

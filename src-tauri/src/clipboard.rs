@@ -3,6 +3,7 @@
 // The webview's navigator.clipboard is unreliable here: WebView2 can refuse reads, and
 // reads/writes outside a user gesture fail. Going through the OS clipboard avoids both.
 
+use std::borrow::Cow;
 use std::sync::Mutex;
 
 use arboard::{Clipboard, Error, ImageData};
@@ -45,6 +46,23 @@ pub async fn clipboard_read_image(state: State<'_, ClipboardState>) -> Result<ta
         None => Vec::new(),
     };
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Write an RGBA image to the system clipboard.
+#[tauri::command]
+pub async fn clipboard_write_image(
+    state: State<'_, ClipboardState>,
+    width: usize,
+    height: usize,
+    rgba: Vec<u8>,
+) -> Result<(), String> {
+    let expected = width.checked_mul(height).and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| "Image dimensions overflow".to_string())?;
+    if rgba.len() != expected {
+        return Err(format!("RGBA buffer length {} does not match {}x{}x4", rgba.len(), width, height));
+    }
+    let image = ImageData { width, height, bytes: Cow::Owned(rgba) };
+    with_clipboard(&state, |c| c.set_image(image)).map(|_| ())
 }
 
 fn encode_png(image: &ImageData) -> Result<Vec<u8>, String> {

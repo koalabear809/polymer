@@ -201,7 +201,7 @@ function drawLinearLabel(ctx, el, strokeColor, palette, editingId) {
   ctx.restore();
 }
 
-function drawElement(ctx, el, palette, editingId) {
+export function drawElement(ctx, el, palette, editingId = null) {
   const strokeColor = resolveColor(el.stroke, palette);
   const fillColor = resolveColor(el.fill, palette);
   const strokeWidth = el.strokeWidth ?? 2;

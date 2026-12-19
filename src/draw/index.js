@@ -15,7 +15,11 @@ import { selectedWindow, setWindowBuffer, selectWindow, windowList } from '../co
 import { message } from '../core/echo.js';
 import { PolymerError } from '../core/errors.js';
 import { scheduleRedisplay } from '../core/redisplay.js';
-import { readTextFile, basename, extension } from '../core/files.js';
+import {
+  readTextFile, writeTextFile, writeBinaryFile, basename, dirname, extension, expandFileName, abbreviateFileName,
+} from '../core/files.js';
+import { writeClipboardText, writeClipboardImage } from '../core/clipboard.js';
+import { readFileName } from '../commands/files.js';
 
 import {
   DEFAULT_STYLE, cloneData, generateId, randomSeed, parseScene, serializeScene,
@@ -28,6 +32,8 @@ import { DrawHistory } from './history.js';
 import { renderCanvas, measureTextBox } from './canvas.js';
 import { attachCanvasInteractions } from './tools.js';
 import { createDrawUI } from './ui.js';
+import { sceneToSvg, renderSceneToPng } from './svg.js';
+import { registerDrawMcpTools } from './mcp.js';
 
 defvar('draw-zoom-step', 1.2, { doc: 'Factor for each zoom in/out step in draw-mode.' });
 defvar('draw-default-roughness', 1, { doc: 'Default sketch roughness for new draw-mode shapes: 0 (clean), 1 (sketch), or 2 (rough).' });
@@ -270,6 +276,10 @@ function mountWindowDraw(win, el, buf) {
     redo() { drawRedo(buf); },
     resetZoom() { resetZoom(buf); },
     fitView() { fitView(buf, win); },
+    exportSvg() { exportSvgInteractive(buf); },
+    exportPng() { exportPngInteractive(buf); },
+    copySvg() { copySvgToClipboard(buf); },
+    copyPng() { copyPngToClipboard(buf); },
     activeStyle() { return activeStyleOf(buf.draw); },
     applyStyle(patch) { applyStyle(buf, patch); },
     duplicateSelection() { duplicateSelection(buf); },
@@ -569,6 +579,60 @@ function fitView(buf, win = null) {
   message('Fit (%d%%)', Math.round(st.scene.view.zoom * 100));
 }
 
+function defaultExportPath(buf, ext) {
+  if (buf.file) {
+    const dir = dirname(buf.file);
+    const stem = basename(buf.file).replace(/\.pdraw$/i, '');
+    return `${dir}${stem}.${ext}`;
+  }
+  const dir = getVarOr('default-directory', '/', buf);
+  const clean = buf.name.replace(/^\*draw:?\s*/i, '').replace(/\*$/, '').trim() || 'diagram';
+  const safe = clean.replace(/[^\w.-]+/g, '-');
+  return `${dir.endsWith('/') ? dir : `${dir}/`}${safe}.${ext}`;
+}
+
+function drawPaletteFor(buf) {
+  return buf.draw?.palette ?? readThemePalette(typeof document !== 'undefined' ? document.documentElement : null);
+}
+
+async function exportSvgTo(buf, outputPath) {
+  const path = expandFileName(outputPath);
+  const svg = sceneToSvg(buf.draw.scene, { palette: drawPaletteFor(buf), background: true, padding: 24 });
+  await writeTextFile(path, svg, false);
+  message('Exported SVG to %s', abbreviateFileName(path));
+  return path;
+}
+
+async function exportPngTo(buf, outputPath) {
+  const path = expandFileName(outputPath);
+  const png = await renderSceneToPng(buf.draw.scene, { palette: drawPaletteFor(buf), background: true, padding: 24, scale: 2 });
+  await writeBinaryFile(path, png.pngBytes);
+  message('Exported PNG (%dx%d) to %s', png.width, png.height, abbreviateFileName(path));
+  return path;
+}
+
+async function exportSvgInteractive(buf) {
+  const path = await readFileName('Export SVG to: ', { initial: defaultExportPath(buf, 'svg') });
+  if (path) return exportSvgTo(buf, path);
+}
+
+async function exportPngInteractive(buf) {
+  const path = await readFileName('Export PNG to: ', { initial: defaultExportPath(buf, 'png') });
+  if (path) return exportPngTo(buf, path);
+}
+
+async function copySvgToClipboard(buf) {
+  const svg = sceneToSvg(buf.draw.scene, { palette: drawPaletteFor(buf), background: true, padding: 24 });
+  await writeClipboardText(svg);
+  message('Copied SVG (%d bytes) to clipboard', svg.length);
+}
+
+async function copyPngToClipboard(buf) {
+  const png = await renderSceneToPng(buf.draw.scene, { palette: drawPaletteFor(buf), background: true, padding: 24, scale: 2 });
+  await writeClipboardImage(png);
+  message('Copied PNG (%dx%d) to clipboard', png.width, png.height);
+}
+
 // ---------------------------------------------------------------------------
 // Interactive commands & keymaps
 
@@ -655,6 +719,27 @@ defcommand('draw-toggle-grid', { doc: 'Toggle the background grid.' }, () => tog
 defcommand('draw-toggle-snap', { doc: 'Toggle snap-to-grid.' }, () => toggleSnap(requireDraw()));
 defcommand('draw-toggle-tool-lock', { doc: 'Keep active drawing tool selected after creating a shape.' }, () => toggleToolLock(requireDraw()));
 
+defcommand('draw-export-svg', {
+  doc: 'Export the current diagram as a standalone SVG file.',
+  interactive: async () => [await readFileName('Export SVG to: ', { initial: defaultExportPath(requireDraw(), 'svg') })],
+}, async (path) => {
+  const b = requireDraw();
+  if (!path) return;
+  return exportSvgTo(b, path);
+});
+
+defcommand('draw-export-png', {
+  doc: 'Export the current diagram as a 2x PNG image file.',
+  interactive: async () => [await readFileName('Export PNG to: ', { initial: defaultExportPath(requireDraw(), 'png') })],
+}, async (path) => {
+  const b = requireDraw();
+  if (!path) return;
+  return exportPngTo(b, path);
+});
+
+defcommand('draw-copy-svg', { doc: 'Copy the current diagram as SVG markup to the system clipboard.' }, () => copySvgToClipboard(requireDraw()));
+defcommand('draw-copy-png', { doc: 'Copy the current diagram as a 2x PNG image to the system clipboard.' }, () => copyPngToClipboard(requireDraw()));
+
 defcommand('draw-nudge-left', { doc: 'Nudge selection left (or pan canvas).' }, () => nudgeOrPan(requireDraw(), -1, 0));
 defcommand('draw-nudge-right', { doc: 'Nudge selection right (or pan canvas).' }, () => nudgeOrPan(requireDraw(), 1, 0));
 defcommand('draw-nudge-up', { doc: 'Nudge selection up (or pan canvas).' }, () => nudgeOrPan(requireDraw(), 0, -1));
@@ -739,6 +824,9 @@ defineKey({ keymaps: 'draw-mode-map', states: ['normal', 'visual'] }, {
   'S': 'draw-toggle-snap',
   'K': 'draw-toggle-tool-lock',
   'e': 'draw-toggle-source',
+  'E': 'draw-export-svg',
+  'C-S-e': 'draw-export-png',
+  'Y': 'draw-copy-svg',
 
   'ArrowLeft': 'draw-nudge-left',
   'ArrowRight': 'draw-nudge-right',
@@ -752,4 +840,10 @@ defineKey({ keymaps: 'draw-mode-map', states: ['normal', 'visual'] }, {
 
 defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
   'o d': 'draw-new',
+});
+
+registerDrawMcpTools({
+  markDirty: markBufferDirty,
+  redraw: redrawBuffer,
+  fitView: (b) => fitView(b),
 });

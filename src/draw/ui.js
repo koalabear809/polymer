@@ -78,8 +78,32 @@ export function createDrawUI(rootEl, ctl) {
   const zoomBtn = makeActionBtn('100%', 'Reset zoom to 100%', () => ctl.resetZoom());
   zoomBtn.classList.add('draw-zoom-btn');
   const fitBtn = makeActionBtn('Fit', 'Fit diagram to window (0)', () => ctl.fitView());
+  const svgBtn = el('button', 'draw-btn draw-action-btn', {
+    type: 'button', text: 'SVG', title: 'Export SVG file (E) · Shift-click to copy SVG',
+  });
+  svgBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (e.shiftKey) { ctl.copySvg(); focusInput(); }
+    else ctl.exportSvg();
+  });
+  const pngBtn = el('button', 'draw-btn draw-action-btn', {
+    type: 'button', text: 'PNG', title: 'Export PNG file (C-S-e) · Shift-click to copy PNG',
+  });
+  pngBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (e.shiftKey) { ctl.copyPng(); focusInput(); }
+    else ctl.exportPng();
+  });
 
-  toolbar.append(lockBtn, gridBtn, snapBtn, el('span', 'draw-sep'), undoBtn, redoBtn, el('span', 'draw-sep'), zoomBtn, fitBtn);
+  toolbar.append(
+    lockBtn, gridBtn, snapBtn,
+    el('span', 'draw-sep'),
+    undoBtn, redoBtn,
+    el('span', 'draw-sep'),
+    zoomBtn, fitBtn,
+    el('span', 'draw-sep'),
+    svgBtn, pngBtn,
+  );
 
   // ---- Contextual style strip (left side) ----
   const panel = el('div', 'draw-panel');

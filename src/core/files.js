@@ -102,6 +102,11 @@ function requireHost() {
 
 export async function readTextFile(path) { requireHost(); return invoke('read_text_file', { path }); }
 export async function writeTextFile(path, text, crlf = false) { requireHost(); return invoke('write_text_file', { path, text, crlf }); }
+export async function writeBinaryFile(path, bytes) {
+  requireHost();
+  const arr = bytes instanceof Uint8Array ? Array.from(bytes) : Array.from(new Uint8Array(bytes));
+  return invoke('write_binary_file', { path, bytes: arr });
+}
 export async function listDirectory(path) { requireHost(); return invoke('list_directory', { path }); }
 export async function pathInfo(path) { requireHost(); return invoke('path_info', { path }); }
 export async function makeDirectory(path) { requireHost(); return invoke('make_directory', { path }); }

@@ -21,6 +21,8 @@ import { DrawHistory } from './history.js';
 import { getBufferCreate, generateNewBufferName } from '../core/buffer.js';
 import { setMajorMode } from '../core/modes.js';
 import { getVarOr, runHooksAsync } from '../core/registry.js';
+import { handleMcpRequest } from '../mcp/mcp.js';
+import { sceneToSvg } from './svg.js';
 import '../commands/language-modes.js';
 import './index.js';
 
@@ -278,4 +280,114 @@ test('draw-mode: auto-mode-alist, before-save-hook serialization, and mode switc
   buf.setText(buf.getText().replace('"DB"', '"Postgres"'));
   setMajorMode(buf, 'draw-mode');
   assert.equal(buf.draw.scene.elements[0].label, 'Postgres');
+});
+
+// ---------------------------------------------------------------------------
+// SVG export
+
+test('svg: sceneToSvg produces standalone SVG with resolved theme colors, shapes, arrows, and escaped labels', () => {
+  const scene = createEmptyScene();
+  scene.elements.push(
+    createElement('rect', {
+      id: 'box1', x: 20, y: 30, w: 220, h: 70,
+      stroke: 'accent', fill: 'bg-alt', fillStyle: 'hachure',
+      label: 'Client <UI> & Co', roughness: 1, seed: 10,
+    }),
+    createElement('arrow', {
+      id: 'arr1', x: 164, y: 65, points: [[0, 0], [100, 0]],
+      stroke: 'green', endArrow: 'triangle', label: 'HTTPS', roughness: 0, seed: 11,
+    }),
+    createElement('text', {
+      id: 'txt1', x: 20, y: 120, w: 100, h: 24, text: 'Note 1', stroke: 'fg',
+    }),
+  );
+
+  const palette = { bg: '#111111', fg: '#eeeeee', accent: '#3399ff', green: '#44cc66', 'bg-alt': '#222222' };
+  const svg = sceneToSvg(scene, { palette, padding: 20, background: true });
+  assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"'));
+  assert.ok(svg.includes('fill="#111111"'));
+  assert.ok(svg.includes('stroke="#3399ff"'));
+  assert.ok(svg.includes('stroke="#44cc66"'));
+  assert.ok(svg.includes('Client &lt;UI&gt; &amp; Co'));
+  assert.ok(svg.includes('data-id="box1"'));
+  assert.ok(svg.includes('data-id="arr1"'));
+  assert.ok(svg.includes('Note 1'));
+
+  const transparentSvg = sceneToSvg(scene, { palette, padding: 20, background: false });
+  assert.ok(!transparentSvg.includes('fill="#111111"'));
+});
+
+// ---------------------------------------------------------------------------
+// MCP agent diagramming tools
+
+test('mcp: draw_* tools create scenes with from/to auto-binding, update, delete, and export SVG', async () => {
+  const list = await handleMcpRequest('tools/list');
+  const names = new Set(list.tools.map((t) => t.name));
+  for (const expected of [
+    'draw_get_scene', 'draw_set_scene', 'draw_add_elements',
+    'draw_update_elements', 'draw_delete_elements', 'draw_export_svg',
+  ]) {
+    assert.ok(names.has(expected), `missing MCP tool ${expected}`);
+  }
+
+  const callTool = async (name, args) => {
+    const res = await handleMcpRequest('tools/call', { name, arguments: args });
+    assert.ok(!res.isError, `MCP tool ${name} failed: ${res.content?.[0]?.text}`);
+    return res.content[0].text;
+  };
+
+  // Create a scene using from/to shorthand for an arrow
+  const created = JSON.parse(await callTool('draw_set_scene', {
+    title: 'mcp-test',
+    display: false,
+    fit: false,
+    elements: [
+      { id: 'a', type: 'rect', x: 0, y: 0, w: 120, h: 60, label: 'API' },
+      { id: 'b', type: 'ellipse', x: 260, y: 0, w: 120, h: 60, label: 'DB' },
+      { id: 'e1', type: 'arrow', from: 'a', to: 'b', label: 'SQL' },
+    ],
+  }));
+  assert.equal(created.buffer, '*draw: mcp-test*');
+  assert.equal(created.elementCount, 3);
+
+  const scene1 = JSON.parse(await callTool('draw_get_scene', { buffer: '*draw: mcp-test*' }));
+  const arrow1 = scene1.elements.find((e) => e.id === 'e1');
+  assert.equal(arrow1.startBinding.elementId, 'a');
+  assert.equal(arrow1.endBinding.elementId, 'b');
+  // Arrow automatically routed from right edge of A (124, 30) to left edge of B (256, 30)
+  assert.ok(Math.abs(arrow1.x - 124) < 1);
+  assert.ok(Math.abs((arrow1.x + arrow1.points[1][0]) - 256) < 1);
+
+  // Add a text node
+  const added = JSON.parse(await callTool('draw_add_elements', {
+    buffer: '*draw: mcp-test*',
+    display: false,
+    elements: [{ id: 't1', type: 'text', x: 0, y: 100, text: 'Architecture' }],
+  }));
+  assert.deepEqual(added.addedIds, ['t1']);
+  assert.equal(added.elementCount, 4);
+
+  // Move shape B and verify arrow e1 follows automatically
+  const updated = JSON.parse(await callTool('draw_update_elements', {
+    buffer: '*draw: mcp-test*',
+    updates: [{ id: 'b', x: 400, label: 'Postgres' }],
+  }));
+  assert.deepEqual(updated.updatedIds, ['b']);
+  const scene2 = JSON.parse(await callTool('draw_get_scene', { buffer: '*draw: mcp-test*' }));
+  const arrow2 = scene2.elements.find((e) => e.id === 'e1');
+  assert.ok(Math.abs((arrow2.x + arrow2.points[1][0]) - 396) < 1);
+
+  // Export SVG directly via MCP
+  const svgOut = await callTool('draw_export_svg', { buffer: '*draw: mcp-test*' });
+  assert.ok(svgOut.startsWith('<svg xmlns="http://www.w3.org/2000/svg"'));
+  assert.ok(svgOut.includes('Postgres'));
+
+  // Delete shape B and verify dangling endBinding on arrow e1 is cleared
+  const deleted = JSON.parse(await callTool('draw_delete_elements', {
+    buffer: '*draw: mcp-test*',
+    ids: ['b'],
+  }));
+  assert.deepEqual(deleted.deletedIds, ['b']);
+  const scene3 = JSON.parse(await callTool('draw_get_scene', { buffer: '*draw: mcp-test*' }));
+  assert.equal(scene3.elements.find((e) => e.id === 'e1').endBinding, null);
 });

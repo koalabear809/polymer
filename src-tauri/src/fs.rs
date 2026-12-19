@@ -94,6 +94,31 @@ pub fn read_binary_file(path: String) -> Result<tauri::ipc::Response, String> {
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// Write raw binary bytes atomically (temp file next to target, then rename).
+#[tauri::command]
+pub fn write_binary_file(path: String, bytes: Vec<u8>) -> Result<Option<u64>, String> {
+    let requested = PathBuf::from(&path);
+    let target = fs::canonicalize(&requested).unwrap_or_else(|_| requested.clone());
+    let dir = target.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    let name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let tmp = dir.join(format!(".{}.polymer-tmp", name));
+
+    let existing = fs::metadata(&target).ok();
+    {
+        let mut f = fs::File::create(&tmp).map_err(|e| err(&tmp, e))?;
+        f.write_all(&bytes).map_err(|e| err(&tmp, e))?;
+        f.sync_all().map_err(|e| err(&tmp, e))?;
+    }
+    if let Some(meta) = &existing {
+        let _ = fs::set_permissions(&tmp, meta.permissions());
+    }
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err(&target, e));
+    }
+    Ok(fs::metadata(&target).ok().as_ref().and_then(mtime_ms))
+}
+
 #[tauri::command]
 pub fn list_directory(path: String) -> Result<Vec<DirEntry>, String> {
     let p = PathBuf::from(&path);
@@ -208,6 +233,19 @@ mod tests {
         let listed = list_directory(s("a")).unwrap();
         assert_eq!(listed.len(), 1);
         assert!(listed[0].mtime_ms.is_some());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn write_binary_file_round_trip() {
+        let base = std::env::temp_dir().join(format!("polymer-bin-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let target = base.join("out.png");
+        let payload = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+        let mtime = write_binary_file(target.to_string_lossy().to_string(), payload.clone()).unwrap();
+        assert!(mtime.is_some());
+        assert_eq!(fs::read(&target).unwrap(), payload);
         fs::remove_dir_all(&base).unwrap();
     }
 }
