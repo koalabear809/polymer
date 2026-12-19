@@ -499,12 +499,19 @@ defineAgentSidebarSection('session', {
     rows.push(kvRow('Status', statusText, { key: 'session:status', action: focusBuf, valueFace: statusFace, cols }));
 
     if (a.form) {
+      const focusForm = () => {
+        setWindowBuffer(selectedWindow(), b);
+        if (b.live) {
+          b.point.set(b.length);
+          b.state = 'insert';
+        }
+      };
       rows.push({
-        text: truncate('  ? Waiting for your answer', cols),
+        text: truncate(a.form.kind === 'permission' ? '  ? Waiting for permission' : '  ? Waiting for your answer', cols),
         key: 'session:form',
         col: 2,
         face: 'agent-form-mark',
-        action: focusBuf,
+        action: focusForm,
       });
     }
     if (a.sessionId) {
@@ -887,7 +894,8 @@ defineAgentSidebarSection('sessions', {
       const sa = sb.agent;
       const isCur = sb === current;
       const mark = isCur ? '●' : '○';
-      const stateIcon = sa.busy ? '⟳' : '✓';
+      const stateIcon = sa.form ? '?' : (sa.busy ? '⟳' : '✓');
+      const stateFace = sa.form ? 'agent-form-mark' : (sa.busy ? 'agent-status-in_progress' : 'agent-status-completed');
       const prefix = `  ${mark} ${stateIcon} `;
       const label = `${sa.label}: ${basename(sa.cwd)}`;
       const shown = truncate(label, cols ? Math.max(8, cols - prefix.length) : 0);
@@ -898,7 +906,7 @@ defineAgentSidebarSection('sessions', {
         col: 2,
         faces: [
           { from: 2, to: 3, face: isCur ? 'agent-prompt' : 'sidebar-dim' },
-          { from: 4, to: 5, face: sa.busy ? 'agent-status-in_progress' : 'agent-status-completed' },
+          { from: 4, to: 5, face: stateFace },
           { from: prefix.length, to: text.length, face: isCur ? 'agent-title' : 'sidebar-item' },
         ],
         action: () => {

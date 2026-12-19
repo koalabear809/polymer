@@ -21,7 +21,7 @@ import { Marker } from '../core/marker.js';
 import { selectedWindow, setWindowBuffer, displayBuffer, windowList } from '../core/window.js';
 import { completingRead, readString } from '../core/helm/helm.js';
 import { message } from '../core/echo.js';
-import { PolymerError, Quit } from '../core/errors.js';
+import { PolymerError } from '../core/errors.js';
 import { invoke, isTauri } from '../core/host.js';
 import {
   expandFileName, abbreviateFileName, pathInfo, basename, asDirectory, makeDirectory, writeTextFile, listDirectory,
@@ -1150,6 +1150,47 @@ export function polymerMcpTool(toolCall, tool) {
   return null;
 }
 
+const PERMISSION_LABELS = {
+  allow_once: 'Allow',
+  allow_always: 'Always allow',
+  reject_once: 'Reject',
+  reject_always: 'Always reject',
+};
+
+/** Build the in-buffer form schema for an ACP session/request_permission prompt. */
+export function permissionFormParams(agentLabel, toolCall, options) {
+  const title = toolCall?.title ?? 'the tool call';
+  const cmd = toolCall?.rawInput?.command ?? toolCall?.rawInput?.CommandLine;
+  const prompt = cmd && !String(title).includes(String(cmd))
+    ? `${agentLabel} wants to: ${title}\n$ ${cmd}`
+    : `${agentLabel} wants to: ${title}`;
+  const oneOf = (options ?? []).map((o) => {
+    const kindLabel = PERMISSION_LABELS[o.kind] ?? o.kind ?? '';
+    const name = o.name ?? (kindLabel || o.optionId);
+    return {
+      const: o.optionId,
+      title: name,
+      description: kindLabel && kindLabel !== name ? kindLabel : '',
+    };
+  });
+  return {
+    mode: 'form',
+    message: prompt,
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        permission: {
+          type: 'string',
+          title: 'Permission',
+          description: prompt,
+          oneOf,
+        },
+      },
+      required: ['permission'],
+    },
+  };
+}
+
 async function requestPermission(b, params) {
   const { toolCall, options } = params;
   const title = toolCall?.title ?? 'the tool call';
@@ -1167,29 +1208,33 @@ async function requestPermission(b, params) {
     const allow = options.find((o) => o.kind === 'allow_once') ?? options.find((o) => o.kind === 'allow_always');
     if (allow) return { outcome: { outcome: 'selected', optionId: allow.optionId } };
   }
-  const label = { allow_once: 'Allow', allow_always: 'Always allow', reject_once: 'Reject', reject_always: 'Always reject' };
-  try {
-    const optionId = await completingRead(`${b.agent.label} wants to: ${title} — `, options.map((o) => ({
-      label: o.name ?? label[o.kind] ?? o.optionId,
-      value: o.optionId,
-      annotation: label[o.kind] ?? o.kind,
-    })), { sourceName: 'Permission' });
-    return { outcome: { outcome: 'selected', optionId } };
-  } catch (e) {
-    if (e instanceof Quit) return { outcome: { outcome: 'cancelled' } };
-    throw e;
+  if (!options?.length) return { outcome: { outcome: 'cancelled' } };
+  const formParams = permissionFormParams(b.agent.label, tool ?? toolCall, options);
+  const res = await enqueueForm(b, () => {
+    const form = createForm(formParams);
+    form.kind = 'permission';
+    form.permissionTitle = title;
+    form.permissionOptions = options;
+    return form;
+  }, {
+    hookParams: params,
+    notifyMessage: '%s needs permission in %s',
+  });
+  if (res?.action === 'accept' && res.content?.permission !== undefined) {
+    return { outcome: { outcome: 'selected', optionId: res.content.permission } };
   }
+  return { outcome: { outcome: 'cancelled' } };
 }
 
 // ---------------------------------------------------------------------------
-// Questions for the user (form elicitations, e.g. Claude Code's AskUserQuestion)
+// Questions for the user (form elicitations & permission prompts)
 //
 // The form takes over the prompt area: its current question and options are drawn above
 // the "❯" (read-only), and the text after the prompt is that question's answer in your
 // own words ("Other", or a note to the option chosen, or a text field's value). Your
 // unsent message is put aside meanwhile and comes back afterwards.
 //   ↑/↓ (C-p/C-n) choose · TAB checks a box · M-1…M-9 pick by number · RET next question
-//   (submits after the last) · S-TAB back · C-c C-c submit · C-c C-k skip
+//   (submits after the last) · S-TAB back · C-c C-c submit · C-c C-k skip/cancel
 
 const inputText = (b) => b.getText(b.readOnlyBefore.pos, b.length);
 
@@ -1198,16 +1243,15 @@ function setInput(b, text) {
   b.point.set(b.length);
 }
 
-/** Answer an elicitation/create request: show the form, resolve with the response. */
-function askForm(b, params) {
+/** Queue a form (question or permission prompt) inside agent buffer `b`. */
+function enqueueForm(b, buildForm, { hookParams = null, notifyMessage = '%s has a question for you in %s' } = {}) {
   const a = b.agent;
-  if (params?.mode !== 'form') return { action: 'cancel' }; // URL elicitations aren't supported
   // One form at a time: a second waits for the first.
   const ask = () => new Promise((resolve) => {
     // The turn or the agent may have ended while this one waited.
     if (a.dead || !a.busy || b.agent !== a || !b.live) { resolve({ action: 'cancel' }); return; }
-    const form = createForm(params);
-    if (!form.steps.length) { resolve({ action: 'accept', content: {} }); return; }
+    const form = buildForm();
+    if (!form?.steps?.length) { resolve({ action: 'accept', content: {} }); return; }
     form.resolve = resolve;
     form.draft = inputText(b); // the message being written, back afterwards
     form.error = null;
@@ -1217,13 +1261,22 @@ function askForm(b, params) {
     if (currentBuffer() === b) {
       b.state = 'insert';
       b.point.set(b.length);
-    } else {
-      message('%s has a question for you in %s', a.label, b.name);
+    } else if (notifyMessage) {
+      message(notifyMessage, a.label, b.name);
     }
-    runHooks('agent-question-hook', b, params);
+    runHooks('agent-question-hook', b, hookParams ?? form.params);
   });
   a.formChain = (a.formChain ?? Promise.resolve()).then(ask, ask);
   return a.formChain;
+}
+
+/** Answer an elicitation/create request: show the form, resolve with the response. */
+function askForm(b, params) {
+  if (params?.mode !== 'form') return { action: 'cancel' }; // URL elicitations aren't supported
+  return enqueueForm(b, () => createForm(params), {
+    hookParams: params,
+    notifyMessage: '%s has a question for you in %s',
+  });
 }
 
 /** Close the form with `response` ({ action, content }), putting the draft back. */
@@ -1232,7 +1285,16 @@ function finishForm(b, response) {
   const form = a.form;
   if (!form) return;
   a.form = null;
-  if (response.action === 'accept') {
+  if (form.kind === 'permission') {
+    if (response.action === 'accept') {
+      const id = response.content?.permission;
+      const opt = form.permissionOptions?.find((o) => o.optionId === id);
+      const chosen = opt?.name ?? PERMISSION_LABELS[opt?.kind] ?? id;
+      a.items.push({ type: 'info', text: `Permission (${form.permissionTitle}): ${chosen}` });
+    } else if (response.action === 'decline') {
+      a.items.push({ type: 'info', text: `Cancelled permission: ${form.permissionTitle}` });
+    }
+  } else if (response.action === 'accept') {
     a.items.push({ type: 'info', text: `Answered:\n${formSummary(form).map((l) => `  ${l}`).join('\n')}` });
   } else if (response.action === 'decline') {
     a.items.push({ type: 'info', text: 'Skipped the question.' });
@@ -1317,10 +1379,10 @@ function renderForm(b, push) {
   const keys = [
     step.options && '↑↓ choose',
     step.kind === 'multi' && 'TAB check',
-    `RET ${last ? 'submit' : 'next'}`,
+    `RET ${form.kind === 'permission' ? 'confirm' : (last ? 'submit' : 'next')}`,
     form.index > 0 && 'S-TAB back',
     !last && 'C-c C-c submit',
-    'C-c C-k skip',
+    form.kind === 'permission' ? 'C-c C-k cancel' : 'C-c C-k skip',
   ].filter(Boolean).join('  ·  ');
   push(`  ${keys}`, { ...tag, lineFace: 'agent-form-hint' });
 }
@@ -2417,6 +2479,7 @@ defcommand('select-model', { doc: 'Change the AI model used by the agent.' }, as
 defcommand('agent-new-session', { doc: 'Start a fresh conversation in this buffer.' }, async () => {
   const b = requireAgent();
   if (b.agent.busy) await b.agent.client.cancel(b.agent.sessionId).catch(() => {});
+  finishForm(b, { action: 'cancel' });
   await saveTranscript(b).catch(() => {});
   b.agent.transcript = null; // the next conversation gets its own file
   releaseImages(b.agent);

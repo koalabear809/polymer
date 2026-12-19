@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../vim/test-dom.js';
-import { polymerMcpTool, parseAgentLink } from './agent.js';
+import { polymerMcpTool, parseAgentLink, permissionFormParams } from './agent.js';
+import { createForm, formContent } from './form.js';
 
 test('polymerMcpTool recognizes Claude Code and Antigravity MCP tool call formats', () => {
   // Claude Code style: mcp__<server>__<tool>
@@ -61,4 +62,27 @@ test('parseAgentLink handles web, mail, file URLs with line ranges, relative pat
     parseAgentLink('javascript:alert(1)'),
     { kind: 'unsupported', url: 'javascript:alert(1)' },
   );
+});
+
+test('permissionFormParams builds a single-choice in-buffer form without Other', () => {
+  const params = permissionFormParams(
+    'Antigravity',
+    { title: 'Run command', rawInput: { CommandLine: 'npm test' } },
+    [
+      { optionId: 'allow-1', kind: 'allow_once', name: 'Allow once' },
+      { optionId: 'reject-1', kind: 'reject_once', name: 'Reject' },
+    ],
+  );
+  const form = createForm(params);
+  assert.equal(form.steps.length, 1);
+  assert.equal(form.steps[0].kind, 'single');
+  assert.equal(form.steps[0].otherKey, null);
+  assert.equal(form.steps[0].required, true);
+  assert.equal(form.steps[0].title, 'Permission');
+  assert.equal(form.steps[0].prompt, 'Antigravity wants to: Run command\n$ npm test');
+  assert.deepEqual(form.steps[0].options, [
+    { value: 'allow-1', label: 'Allow once', description: 'Allow' },
+    { value: 'reject-1', label: 'Reject', description: '' },
+  ]);
+  assert.deepEqual(formContent(form), { permission: 'allow-1' });
 });
