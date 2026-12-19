@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../vim/test-dom.js';
-import { polymerMcpTool } from './agent.js';
+import { polymerMcpTool, parseAgentLink } from './agent.js';
 
 test('polymerMcpTool recognizes Claude Code and Antigravity MCP tool call formats', () => {
   // Claude Code style: mcp__<server>__<tool>
@@ -29,5 +29,36 @@ test('polymerMcpTool recognizes Claude Code and Antigravity MCP tool call format
   assert.equal(
     polymerMcpTool({ title: 'MCP Tool get_buffer_text' }, { rawInput: { serverName: 'polymer', toolName: 'get_buffer_text' } }),
     'get_buffer_text',
+  );
+});
+
+test('parseAgentLink handles web, mail, file URLs with line ranges, relative paths, and unsafe schemes', () => {
+  assert.deepEqual(
+    parseAgentLink('https://github.com/koalabear809/polymer'),
+    { kind: 'external', url: 'https://github.com/koalabear809/polymer' },
+  );
+  assert.deepEqual(
+    parseAgentLink('mailto:test@example.com'),
+    { kind: 'external', url: 'mailto:test@example.com' },
+  );
+  assert.deepEqual(
+    parseAgentLink('file:///Users/bryan/Programs/polymer/src/agent/agent.js#L1205-L1217'),
+    { kind: 'file', path: '/Users/bryan/Programs/polymer/src/agent/agent.js', line: 1204, col: 0 },
+  );
+  assert.deepEqual(
+    parseAgentLink('file:///Users/bryan/my%20file.md#L10'),
+    { kind: 'file', path: '/Users/bryan/my file.md', line: 9, col: 0 },
+  );
+  assert.deepEqual(
+    parseAgentLink('file:///C:/foo/bar.js#L3'),
+    { kind: 'file', path: 'C:/foo/bar.js', line: 2, col: 0 },
+  );
+  assert.deepEqual(
+    parseAgentLink('src/agent/agent.js:42:7', '/Users/bryan/Programs/polymer'),
+    { kind: 'file', path: '/Users/bryan/Programs/polymer/src/agent/agent.js', line: 41, col: 6 },
+  );
+  assert.deepEqual(
+    parseAgentLink('javascript:alert(1)'),
+    { kind: 'unsupported', url: 'javascript:alert(1)' },
   );
 });

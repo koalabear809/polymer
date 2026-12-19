@@ -32,6 +32,7 @@ import { highlightSnippet, snippetGeneration } from '../syntax/treesit.js';
 import { renderMarkdown } from './markdown.js';
 import { imageMimeType } from '../commands/image.js';
 import { toBase64 } from '../core/clipboard.js';
+import { openExternal } from '../core/open-external.js';
 import { visualColumn, columnForVisual, charWidth } from '../core/width.js';
 import {
   deftextobject, defmotion, enterVisual, vimState, updateVisualOverlays,
@@ -1742,7 +1743,55 @@ defcommand('agent-remove-steer', { doc: 'Remove an active steering prompt.' }, a
   }
 });
 
-defcommand('agent-return', { doc: 'RET: send when in the input; on a tool line, open its file.' }, async () => {
+/** Parse a Markdown link URL from an agent buffer into { kind: 'external' | 'file' | 'unsupported', ... }. */
+export function parseAgentLink(url, cwd = null) {
+  if (!url) return null;
+  if (/^(https?|mailto):/i.test(url)) return { kind: 'external', url };
+  let raw = url;
+  let line = 0;
+  let col = 0;
+  const hashIdx = raw.indexOf('#');
+  if (hashIdx >= 0) {
+    const frag = raw.slice(hashIdx + 1);
+    raw = raw.slice(0, hashIdx);
+    const lm = /^L(\d+)(?:-L?\d+)?$/i.exec(frag);
+    if (lm) line = Math.max(0, Number(lm[1]) - 1);
+  }
+  try { raw = decodeURIComponent(raw); } catch { /* keep raw */ }
+  const isFileUrl = /^file:\/\//i.test(raw);
+  const hasOtherScheme = !isFileUrl && /^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^[a-z]:[\\/]/i.test(raw);
+  if (hasOtherScheme) return { kind: 'unsupported', url };
+  let path = raw.replace(/^file:\/\//i, '');
+  if (/^\/[a-z]:[\\/]/i.test(path)) path = path.slice(1);
+  if (!line) {
+    const colon = /:(\d+)(?::(\d+))?$/.exec(path);
+    if (colon) {
+      path = path.slice(0, colon.index);
+      line = Math.max(0, Number(colon[1]) - 1);
+      col = colon[2] ? Math.max(0, Number(colon[2]) - 1) : 0;
+    }
+  }
+  path = expandFileName(path.replace(/\\/g, '/'), cwd ? asDirectory(cwd) : undefined);
+  return { kind: 'file', path, line, col };
+}
+
+/** Open a link from an agent buffer (web/mail externally; file/relative paths in another window). */
+export async function openAgentLink(b, url) {
+  const target = parseAgentLink(url, b?.agent?.cwd ?? null);
+  if (!target) return;
+  if (target.kind === 'external') return openExternal(target.url);
+  if (target.kind === 'unsupported') throw userError(`Not opening ${target.url}`);
+  const { openFile } = await import('../commands/files.js');
+  const fb = await openFile(target.path, { otherWindow: true });
+  if (fb && target.line) {
+    const pos = fb.offsetAt(Math.min(target.line, fb.lineCount - 1), target.col);
+    fb.point.set(pos);
+    for (const w of windowList()) if (w.buffer === fb) w.point.set(pos);
+  }
+  return fb;
+}
+
+defcommand('agent-return', { doc: 'RET: send when in the input; on a link or tool line, open it.' }, async () => {
   const b = requireAgent();
   if (b.point.pos >= b.readOnlyBefore.pos) return agentSend(b);
   const m = b.agent.meta[b.lineAt()];
@@ -1750,7 +1799,7 @@ defcommand('agent-return', { doc: 'RET: send when in the input; on a tool line, 
   if (item?.type === 'thought') return call('agent-toggle-thought');
   const col = b.posAt(b.point.pos).col;
   const link = m?.decos?.find((d) => d.url && d.from <= col && col < d.to);
-  if (link) return message('%s', link.url);
+  if (link) return openAgentLink(b, link.url);
   const loc = item?.locations?.[0];
   if (loc?.path) {
     const { openFile } = await import('../commands/files.js');
@@ -2043,6 +2092,27 @@ defcommand('agent-backtab-normal', { doc: 'S-TAB in agent normal mode: previous 
   const b = requireAgent();
   if (tableCellAt(b)) return call('agent-table-prev-cell');
   return call('agent-toggle-all-thoughts');
+});
+
+// Clicking a link opens it (web/mail in the system app; file:// and paths in Polymer).
+// Waits for mouseup so dragging across a link selects text instead of opening it.
+addHook('mouse-set-point-hook', function agentClickLink(win, off) {
+  const b = win.buffer;
+  if (!b?.agent || !b.readOnlyBefore || off >= b.readOnlyBefore.pos) return;
+  const { line, col } = b.posAt(off);
+  const link = b.agent.meta[line]?.decos?.find((d) => d.url && !d.picture && d.from <= col && col < d.to);
+  if (!link) return;
+  if (typeof document === 'undefined') {
+    openAgentLink(b, link.url).catch((e) => message('%s', e.message ?? e));
+    return;
+  }
+  const onUp = () => {
+    document.removeEventListener('mouseup', onUp);
+    if (win.buffer === b && b.point.pos === off) {
+      openAgentLink(b, link.url).catch((e) => message('%s', e.message ?? e));
+    }
+  };
+  document.addEventListener('mouseup', onUp);
 });
 
 // Clicking the ▾/▸ marker of a thinking or command section toggles it.

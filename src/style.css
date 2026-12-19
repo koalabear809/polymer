@@ -714,7 +714,7 @@ body.helm-active #echo { display: none; }
 .agent-bold { font-weight: bold; }
 .agent-italic { font-style: italic; }
 .agent-strike { text-decoration: line-through; color: var(--fg-dim); }
-.agent-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.agent-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .agent-bullet { color: var(--accent); }
 .agent-quote { color: var(--fg-muted); font-style: italic; }
 .agent-quote-bar { color: var(--accent-2); font-style: normal; }
