@@ -6,7 +6,7 @@
 import { onRedisplay, scheduleRedisplay } from './redisplay.js';
 import { setBuffer, bumpBuffer, getBuffer, bufferList, currentBuffer } from './buffer.js';
 import { majorModeInfo, minorModeInfo } from './modes.js';
-import { runHooks, getVarOr, defvar } from './registry.js';
+import { runHooks, getVarOr, setq, defvar, addHook, addVariableWatcher } from './registry.js';
 import { PolymerError } from './errors.js';
 import { Marker } from './marker.js';
 import { createView, renderView, measureView, viewScrollInfo, offsetFromEvent, viewMetrics, visibleLineCount, eventInSignColumn, textScale } from './view.js';
@@ -18,6 +18,54 @@ defvar('mode-line-format', null, {
 defvar('mode-line-segments', [], {
   doc: 'Functions (window, buffer) => string shown at the start of the default mode line (empty strings are skipped).',
 });
+defvar('mode-line-style', null, {
+  doc: [
+    'Mode line styling overrides applied on top of the active theme (set in init.js):',
+    '  bg fg rightFg inactiveBg inactiveFg inactiveRightFg',
+    '  borderTop borderBottom activeBorderTop activeBorderBottom',
+    '  height padLeft padRight fontWeight fontSize letterSpacing textTransform',
+    '  stateFg stateFontWeight statePad stateNormalBg stateNormalFg stateInsertBg stateInsertFg',
+    '  stateVisualBg stateVisualFg stateMotionBg stateMotionFg stateEmacsBg stateEmacsFg',
+    '  stateReplaceBg stateReplaceFg inactiveStateBg inactiveStateFg',
+    'Raw CSS variable keys (e.g. "--ml-bg") are also accepted.',
+    'Example: setq(\'mode-line-style\', { bg: \'#aaaaaa\', fg: \'#000000\', rightFg: \'#000000\', borderTop: \'1px solid #ffffff\' })',
+  ].join('\n'),
+});
+
+/** Convert a `mode-line-style` object into `--ml-*` CSS custom properties. */
+export function modeLineStyleVars(cfg = null) {
+  const vars = {};
+  if (!cfg || typeof cfg !== 'object') return vars;
+  const kebab = (k) => k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`).replace(/(\D)(\d)$/, '$1-$2');
+  for (const [k, v] of Object.entries(cfg)) {
+    if (v === undefined || v === null || v === '') continue;
+    vars[k.startsWith('--') ? k : `--ml-${kebab(k)}`] = String(v);
+  }
+  return vars;
+}
+
+let appliedModeLineVars = [];
+
+function applyModeLineStyle(cfg = getVarOr('mode-line-style', null, null)) {
+  if (typeof document === 'undefined' || !document.documentElement?.style) return;
+  const root = document.documentElement.style;
+  const vars = modeLineStyleVars(cfg);
+  for (const k of appliedModeLineVars) if (!(k in vars)) root.removeProperty(k);
+  for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
+  appliedModeLineVars = Object.keys(vars);
+}
+
+/** Merge mode line style overrides into `mode-line-style` and apply immediately (for init.js). */
+export function setModeLineStyle(overrides = {}) {
+  const prev = getVarOr('mode-line-style', null, null);
+  const next = { ...(prev && typeof prev === 'object' ? prev : {}), ...overrides };
+  for (const [k, v] of Object.entries(next)) if (v === null || v === undefined) delete next[k];
+  return setq('mode-line-style', Object.keys(next).length ? next : null, null);
+}
+
+addVariableWatcher('mode-line-style', (_name, value) => applyModeLineStyle(value));
+addHook('after-load-theme-hook', function windowApplyModeLineStyle() { applyModeLineStyle(); });
+applyModeLineStyle();
 
 let nextId = 1;
 let root = null;     // { type: 'leaf', window } | { type: 'split', dir: 'row'|'column', children, weights }

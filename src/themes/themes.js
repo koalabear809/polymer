@@ -50,14 +50,21 @@ defvar('custom-theme-directory', null, {
     '  syn     comment keyword preproc operator string stringSpecial escape constant function builtin',
     '          macro type parameter property attribute tag label punctuation, and optionally',
     '          variable (default: fg) and number (default: constant)',
-    '  term    the 16 terminal colors: an array, or { index: color }',
-    '  colors  any CSS variables, e.g. { "--font-size": "14px" }; light themes set',
-    '          { "--color-scheme": "light" } so scrollbars and form controls match',
+    '  term     the 16 terminal colors: an array, or { index: color }',
+    '  modeLine mode line styling (all optional): bg fg rightFg inactiveBg inactiveFg',
+    '           inactiveRightFg borderTop borderBottom activeBorderTop activeBorderBottom',
+    '           height padLeft padRight fontWeight fontSize letterSpacing textTransform',
+    '           stateFg stateFontWeight statePad stateNormalBg stateNormalFg stateInsertBg',
+    '           stateInsertFg stateVisualBg stateVisualFg stateMotionBg stateMotionFg',
+    '           stateEmacsBg stateEmacsFg stateReplaceBg stateReplaceFg inactiveStateBg inactiveStateFg',
+    '  colors   any CSS variables, e.g. { "--font-size": "14px" }; light themes set',
+    '           { "--color-scheme": "light" } so scrollbars and form controls match',
   ].join('\n'),
 });
 
 /** The themes that ship with Polymer (src/themes/builtin/NAME.js). */
 export const BUILTIN_THEMES = ['gruvbox-dark', 'gruvbox-dark-hard', 'tokyo-night', 'catppuccin-mocha', 'nord', 'one-dark', 'andromeda',
+  'dos-blue', 'dos-amber', 'dos-green',
   'gruvbox-light', 'solarized-light', 'catppuccin-latte', 'one-light', 'github-light'];
 
 // name -> entry { name, label, base, own, file }. `own` holds the theme's own variables;
@@ -105,15 +112,17 @@ function view(entry) {
  *       function, builtin, macro, type, parameter, property, attribute, tag, label,
  *       punctuation; optionally variable (default: fg) and number (default: constant)
  *                                                                    -> --syn-comment, ...
- * term: 16 colors (an array, or an object of index -> color)        -> --term-0 .. --term-15
+ * term:     16 colors (an array, or an object of index -> color)    -> --term-0 .. --term-15
+ * modeLine: mode line styling (bg, fg, rightFg, inactiveBg, ...)    -> --ml-bg, --ml-fg, ...
  */
-export function themeColorsFrom({ ui = {}, syn = {}, term = [] } = {}) {
+export function themeColorsFrom({ ui = {}, syn = {}, term = [], modeLine = {} } = {}) {
   // bgAlt -> bg-alt, accent2 -> accent-2
   const kebab = (k) => k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`).replace(/(\D)(\d)$/, '$1-$2');
   const out = {};
   for (const [k, v] of Object.entries(ui)) out[`--${kebab(k)}`] = v;
   for (const [k, v] of Object.entries(syn)) out[`--syn-${kebab(k)}`] = v;
   for (const [i, c] of Object.entries(term)) if (c) out[`--term-${i}`] = c;
+  for (const [k, v] of Object.entries(modeLine)) if (v !== undefined && v !== null) out[`--ml-${kebab(k)}`] = v;
   return out;
 }
 
@@ -125,7 +134,7 @@ let batching = 0; // inside loadThemes: the active theme is re-applied once at t
  * `base` names a theme to start from (it may be defined later). If the active theme is
  * this one or built on it, it is re-applied.
  */
-export function defineTheme(name, { label = name, base = null, ui, syn, term, colors = {}, file = null } = {}) {
+export function defineTheme(name, { label = name, base = null, ui, syn, term, modeLine, colors = {}, file = null } = {}) {
   if (!name || typeof name !== 'string') throw new PolymerError('error', 'defineTheme: a theme needs a name');
   let b = base;
   if (base === name) {
@@ -133,7 +142,7 @@ export function defineTheme(name, { label = name, base = null, ui, syn, term, co
     b = themes.get(name);
     if (!b) throw new PolymerError('error', `Theme ${name} names itself as its base, but there is no earlier ${name}`);
   }
-  themes.set(name, { name, label, base: b, file, own: { ...themeColorsFrom({ ui, syn, term }), ...colors } });
+  themes.set(name, { name, label, base: b, file, own: { ...themeColorsFrom({ ui, syn, term, modeLine }), ...colors } });
   if (!batching && applied && dependsOn(themes.get(currentTheme()), name)) tryApply(currentTheme());
   return name;
 }

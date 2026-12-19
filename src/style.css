@@ -250,27 +250,50 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
   display: flex;
   align-items: center;
   gap: 8px;
-  height: calc(var(--font-size) * var(--line-height) + 4px);
-  padding-right: 8px;
-  background: var(--bg-alt);
-  color: var(--fg-dim);
+  height: var(--ml-height, calc(var(--font-size) * var(--line-height) + 4px));
+  padding-left: var(--ml-pad-left, 0px);
+  padding-right: var(--ml-pad-right, 8px);
+  background: var(--ml-inactive-bg, var(--bg-alt));
+  color: var(--ml-inactive-fg, var(--fg-dim));
+  border-top: var(--ml-border-top, none);
+  border-bottom: var(--ml-border-bottom, none);
+  font-weight: var(--ml-font-weight, normal);
+  font-size: var(--ml-font-size, inherit);
+  letter-spacing: var(--ml-letter-spacing, normal);
+  text-transform: var(--ml-text-transform, none);
   white-space: nowrap;
   overflow: hidden;
   flex: none;
   contain: layout paint style; /* new text doesn't relayout the window above it */
 }
-.mode-line.active { background: var(--bg-hl); color: var(--fg); }
+.mode-line.active {
+  background: var(--ml-bg, var(--bg-hl));
+  color: var(--ml-fg, var(--fg));
+  border-top: var(--ml-active-border-top, var(--ml-border-top, none));
+  border-bottom: var(--ml-active-border-bottom, var(--ml-border-bottom, none));
+}
 .ml-left { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
-.ml-right { flex: none; color: var(--fg-muted); }
+.ml-right { flex: none; color: var(--ml-right-fg, var(--fg-muted)); }
+.mode-line:not(.active) .ml-right { color: var(--ml-inactive-right-fg, var(--ml-inactive-fg, var(--fg-dim))); }
 
-.state-tag { font-weight: bold; color: var(--bg); align-self: stretch; display: flex; align-items: center; }
-.state-normal { background: var(--accent); }
-.state-insert { background: var(--green); }
-.state-visual { background: var(--accent-2); }
-.state-motion, .state-operator { background: var(--cyan); }
-.state-emacs { background: var(--yellow); }
-.state-replace { background: var(--error); }
-.mode-line:not(.active) .state-tag { background: var(--fg-dim); }
+.state-tag {
+  font-weight: var(--ml-state-font-weight, bold);
+  color: var(--ml-state-fg, var(--bg));
+  padding: var(--ml-state-pad, 0px);
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+}
+.state-normal { background: var(--ml-state-normal-bg, var(--accent)); color: var(--ml-state-normal-fg, var(--ml-state-fg, var(--bg))); }
+.state-insert { background: var(--ml-state-insert-bg, var(--green)); color: var(--ml-state-insert-fg, var(--ml-state-fg, var(--bg))); }
+.state-visual { background: var(--ml-state-visual-bg, var(--accent-2)); color: var(--ml-state-visual-fg, var(--ml-state-fg, var(--bg))); }
+.state-motion, .state-operator { background: var(--ml-state-motion-bg, var(--cyan)); color: var(--ml-state-motion-fg, var(--ml-state-fg, var(--bg))); }
+.state-emacs { background: var(--ml-state-emacs-bg, var(--yellow)); color: var(--ml-state-emacs-fg, var(--ml-state-fg, var(--bg))); }
+.state-replace { background: var(--ml-state-replace-bg, var(--error)); color: var(--ml-state-replace-fg, var(--ml-state-fg, var(--bg))); }
+.mode-line:not(.active) .state-tag {
+  background: var(--ml-inactive-state-bg, var(--fg-dim));
+  color: var(--ml-inactive-state-fg, var(--ml-inactive-bg, var(--bg)));
+}
 
 /* ---- echo area ---- */
 

@@ -243,6 +243,9 @@ export const api = {
   openTerminal: terminal.openTerminal,
   setTermColors: terminal.setTermColors,
 
+  // mode line
+  setModeLineStyle: windows.setModeLineStyle,
+
   // errors
   PolymerError: errors.PolymerError,
   Quit: errors.Quit,
