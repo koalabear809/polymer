@@ -79,8 +79,8 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
   'f S': 'write-file',
   'f r': 'recentf-open-files',
   'f y': 'copy-file-path',
-  'f p': 'find-init-file',
-  'f P': 'open-config-directory',
+  'f i': 'find-init-file',
+  'f I': 'open-config-directory',
 
   'b': { label: 'buffers' },
   'b b': 'switch-to-buffer',

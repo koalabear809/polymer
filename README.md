@@ -54,7 +54,7 @@ Polymer reads `~/.polymer/` (or `$POLYMER_CONFIG_DIR`):
   var/state.json           recent files and histories (written automatically)
 ```
 
-- `SPC f p` opens `init.js` (from a template if it doesn't exist; nothing is written until
+- `SPC f i` opens `init.js` (from a template if it doesn't exist; nothing is written until
   you save). `SPC h r r` re-runs it.
 - Files run as modules with `module`, `exports`, `require`, `load`, `__filename` and
   `__dirname` in scope, plus every Polymer global. `require` is async:
@@ -366,8 +366,8 @@ a terminal and `/login` once). Any ACP agent can be added with `defineAgent`.
   had started comes back afterwards, and the answers are kept in the transcript.
 - Replies are shown as formatted Markdown (headings, lists, highlighted code, and styled
   grid tables; `agent-render-markdown` false shows the raw text). Agent buffers use a
-  readable proportional font by default while keeping code blocks, inline code, tool
-  calls/output, and diffs monospaced. Customize typography in `init.js` with
+  readable proportional font by default while keeping code blocks, inline code, the
+  prompt area, tool calls/output, and diffs monospaced. Customize typography in `init.js` with
   `setAgentFont({ family, size, lineHeight, codeFamily, codeSize, codeLineHeight, tableFamily, tableSize, inputFamily, headingFamily })`
   (or `setq('agent-font', ...)`; presets `'prose'`, `'serif'`, and `'mono'` are supported,
   or run `M-x agent-set-font`). Set `setq('agent-table-style', 'box')` (or

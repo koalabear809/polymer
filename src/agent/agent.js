@@ -79,7 +79,7 @@ defvar('agent-font', null, {
     '  codeLineHeight  code line height (unitless number, default: editor --line-height)',
     '  tableFamily     font for UI tables (default: inherits prose family)',
     '  tableSize       font size for UI tables (number in px or CSS length)',
-    '  inputFamily     font for the input prompt ("prose", "mono", or CSS font-family; default: inherits prose)',
+    '  inputFamily     font for the input prompt ("prose", "mono", or CSS font-family; default: monospace / codeFamily)',
     '  headingFamily   font for Markdown headings (default: inherits prose)',
     'A string shorthand (e.g. setAgentFont("Inter, sans-serif") or setAgentFont("mono")) sets family.',
     'Raw CSS variable keys (e.g. "--agent-font-family") are also accepted.',

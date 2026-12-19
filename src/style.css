@@ -824,7 +824,10 @@ body.helm-active #echo { display: none; }
   --row: round(calc(var(--agent-code-size) * var(--agent-code-lh)), 1px);
 }
 .window.agent-window .line.agent-input {
-  font-family: var(--agent-input-font-family, inherit);
+  font-family: var(--agent-input-font-family, var(--agent-code-font-family, var(--font)));
+  font-size: var(--agent-code-size);
+  --row: calc(var(--agent-code-size) * var(--agent-code-lh));
+  --row: round(calc(var(--agent-code-size) * var(--agent-code-lh)), 1px);
 }
 .window.agent-window .agent-prompt,
 .window.agent-window .agent-spinner,
