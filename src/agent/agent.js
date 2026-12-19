@@ -1206,7 +1206,8 @@ for (let i = 1; i <= 9; i++) {
 addHook('mouse-set-point-hook', function agentFormClick(win, off) {
   const b = win.buffer;
   const form = b?.agent?.form;
-  const row = form && b.agent.meta[b.lineAt(off)]?.formRow;
+  if (!form) return;
+  const row = b.agent.meta[b.lineAt(off)]?.formRow;
   if (row === undefined) return;
   saveStepText(b);
   toggleRow(form, row);
