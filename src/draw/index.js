@@ -88,12 +88,30 @@ function activeStyleOf(state) {
   };
 }
 
+function notifyDrawListeners(buf) {
+  const set = buf?.drawListeners;
+  if (!set) return;
+  for (const fn of [...set]) {
+    try { fn(buf); } catch (e) { console.error('draw listener error:', e); }
+  }
+}
+
+/** Subscribe to redraws/theme updates of a draw-mode buffer (returns unsubscribe fn). */
+export function addDrawListener(buf, fn) {
+  if (!buf.drawListeners) buf.drawListeners = new Set();
+  buf.drawListeners.add(fn);
+  return () => {
+    buf.drawListeners?.delete(fn);
+  };
+}
+
 function redrawBuffer(buf) {
   for (const win of windowList()) {
     if (win.buffer === buf && win.drawCtl) {
       win.drawCtl.render(true);
     }
   }
+  notifyDrawListeners(buf);
   buf.touch();
   scheduleRedisplay();
 }

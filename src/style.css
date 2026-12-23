@@ -237,6 +237,54 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
   font-family: var(--font-prose, system-ui, sans-serif);
 }
 .line.agent-app-line { color: var(--fg-muted); }
+
+/* Inline plan Markdown viewer card in agent buffers. */
+.agent-plan-badge {
+  background: color-mix(in srgb, var(--green) 20%, transparent);
+  color: var(--green);
+}
+.agent-plan-body {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 14px 18px;
+  background: var(--bg);
+}
+.agent-plan-card.is-expanded .agent-plan-body {
+  max-height: none;
+}
+.agent-plan-md {
+  font-size: 13.5px;
+  line-height: 1.55;
+  margin: 0;
+}
+.agent-plan-md h1 { font-size: 1.45em; margin-top: 0; }
+.agent-plan-md h2 { font-size: 1.2em; }
+.agent-plan-md h3 { font-size: 1.05em; }
+
+/* Inline draw-mode diagram card in agent buffers. */
+.agent-draw-badge {
+  background: color-mix(in srgb, var(--purple, var(--accent-2)) 22%, transparent);
+  color: var(--purple, var(--accent-2));
+}
+.agent-draw-count {
+  font-family: var(--font);
+  font-size: 11px;
+  color: var(--fg-dim);
+  flex: none;
+}
+.agent-draw-stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  cursor: grab;
+}
+.agent-draw-stage.is-panning { cursor: grabbing; }
+.agent-draw-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
 .line.wrapped-continuation .gutter {
   /* Hide line number on continuation lines */
   color: transparent;

@@ -5,6 +5,15 @@ import assert from 'node:assert/strict';
 import '../vim/test-dom.js';
 import { polymerMcpTool, parseAgentLink, permissionFormParams } from './agent.js';
 import { createForm, formContent } from './form.js';
+import { extractPlanApproval, openMarkdownBuffer, openPlanBuffer, syncPoppedMarkdown } from './plan-view.js';
+import { initWindows } from '../core/window.js';
+import { createAgentDiagram, updateAgentDiagram, listAgentDiagrams, closeAgentDiagram } from './draw-embed.js';
+import './draw-embed-mcp.js';
+import { normalizeMcpElement } from '../draw/mcp.js';
+import '../draw/index.js';
+import '../commands/language-modes.js';
+import { getBufferCreate, generateNewBufferName } from '../core/buffer.js';
+import { mcpTools } from '../mcp/mcp.js';
 
 test('polymerMcpTool recognizes Claude Code and Antigravity MCP tool call formats', () => {
   // Claude Code style: mcp__<server>__<tool>
@@ -85,4 +94,124 @@ test('permissionFormParams builds a single-choice in-buffer form without Other',
     { value: 'reject-1', label: 'Reject', description: '' },
   ]);
   assert.deepEqual(formContent(form), { permission: 'allow-1' });
+});
+
+test('extractPlanApproval extracts full plan markdown across Claude Code, Antigravity, and content blocks', () => {
+  const cc = extractPlanApproval(
+    { title: 'ExitPlanMode' },
+    { rawInput: { plan: '# Refactor Sidebar\n\n1. Remove steering\n2. Add plan viewer' } },
+  );
+  assert.deepEqual(cc, {
+    title: 'Refactor Sidebar',
+    markdown: '# Refactor Sidebar\n\n1. Remove steering\n2. Add plan viewer',
+  });
+
+  const agy = extractPlanApproval({
+    title: 'write_file',
+    rawInput: {
+      Path: '/tmp/implementation_plan.md',
+      Content: '## Overview\nUpdate chat embeds.\n',
+      ArtifactMetadata: { RequestFeedback: true, UserFacing: true },
+    },
+  });
+  assert.deepEqual(agy, {
+    title: 'Overview',
+    markdown: '## Overview\nUpdate chat embeds.',
+    path: '/tmp/implementation_plan.md',
+  });
+
+  const fromContent = extractPlanApproval({
+    title: 'ExitPlanMode',
+    content: [{ type: 'content', content: { type: 'text', text: 'Step A\nStep B' } }],
+  });
+  assert.deepEqual(fromContent, {
+    title: 'Implementation Plan',
+    markdown: 'Step A\nStep B',
+  });
+
+  assert.equal(extractPlanApproval({ title: 'Run command', rawInput: { command: 'ls' } }), null);
+
+  const planForm = permissionFormParams(
+    'Claude Code',
+    { title: 'ExitPlanMode' },
+    [{ optionId: 'yes', kind: 'allow_once', name: 'Accept plan' }],
+    { isPlanApproval: true, planTitle: 'Refactor Sidebar' },
+  );
+  assert.equal(
+    planForm.message,
+    'Claude Code wants to proceed with the plan above (Refactor Sidebar).',
+  );
+});
+
+test('draw-embed registers MCP tools and manages inline draw-mode diagrams with bound arrows', () => {
+  const names = new Set(mcpTools().map((t) => t.name));
+  for (const expected of ['show_diagram', 'update_diagram', 'list_diagrams', 'close_diagram']) {
+    assert.ok(names.has(expected), `missing MCP tool ${expected}`);
+  }
+
+  const agentBuf = getBufferCreate(generateNewBufferName('*AgentDrawTest*'));
+  agentBuf.agent = { items: [], diagrams: [], redrawNow: () => {} };
+
+  const diagram = createAgentDiagram(agentBuf, {
+    title: 'Auth Flow',
+    height: 360,
+    normalize: normalizeMcpElement,
+    elements: [
+      { id: 'client', type: 'rect', x: 0, y: 0, w: 120, h: 60, label: 'Client' },
+      { id: 'server', type: 'rect', x: 220, y: 0, w: 120, h: 60, label: 'Server' },
+      { id: 'req', type: 'arrow', from: 'client', to: 'server', label: 'POST /login' },
+    ],
+  });
+
+  assert.equal(diagram.drawBuf.mode, 'draw-mode');
+  assert.equal(diagram.drawBuf.draw.scene.elements.length, 3);
+  assert.equal(diagram.drawBuf.draw.scene.elements[2].startBinding.elementId, 'client');
+  assert.equal(diagram.drawBuf.draw.scene.elements[2].endBinding.elementId, 'server');
+  assert.equal(agentBuf.agent.items.length, 1);
+  assert.equal(agentBuf.agent.items[0].type, 'draw');
+  assert.equal(listAgentDiagrams(agentBuf).length, 1);
+
+  updateAgentDiagram(diagram.id, {
+    title: 'Auth Flow v2',
+    height: 420,
+    normalize: normalizeMcpElement,
+    elements: [{ id: 'only', type: 'ellipse', x: 0, y: 0, w: 100, h: 60, label: 'Token' }],
+  }, agentBuf);
+  assert.equal(diagram.title, 'Auth Flow v2');
+  assert.equal(diagram.height, 420);
+  assert.equal(diagram.drawBuf.draw.scene.elements.length, 1);
+
+  assert.equal(closeAgentDiagram(diagram.id, agentBuf), true);
+  assert.equal(listAgentDiagrams(agentBuf).length, 0);
+  assert.equal(agentBuf.agent.items.length, 0);
+});
+
+test('openPlanBuffer and openMarkdownBuffer pop markdown sections into standalone viewer buffers and sync updates', () => {
+  const scratch = getBufferCreate(generateNewBufferName('*md-popout-scratch*'));
+  initWindows(null, scratch);
+
+  const planItem = {
+    type: 'plan-doc',
+    id: 'plan-1',
+    title: 'API Migration',
+    markdown: '# API Migration\n\n- Step 1\n- Step 2',
+  };
+  const planViewer = openPlanBuffer(planItem, { cwd: '/tmp', otherWindow: true });
+  assert.equal(planViewer.mode, 'markdown-view-mode');
+  assert.equal(planItem.sourceBuf.mode, 'markdown-mode');
+  assert.equal(planItem.sourceBuf.getText(), '# API Migration\n\n- Step 1\n- Step 2\n');
+  assert.equal(openPlanBuffer(planItem, { cwd: '/tmp', otherWindow: true }), planViewer);
+
+  planItem.markdown = '# API Migration\n\n- Step 1\n- Step 2\n- Step 3';
+  syncPoppedMarkdown(planItem);
+  assert.equal(planItem.sourceBuf.getText(), '# API Migration\n\n- Step 1\n- Step 2\n- Step 3\n');
+
+  const msgItem = {
+    type: 'assistant',
+    text: '## Summary\n\nAll checks passed.',
+  };
+  const msgViewer = openMarkdownBuffer(msgItem, { cwd: '/tmp', otherWindow: true });
+  assert.equal(msgViewer.mode, 'markdown-view-mode');
+  assert.ok(msgViewer.name.includes('Summary'));
+  assert.equal(msgItem.sourceBuf.getText(), '## Summary\n\nAll checks passed.\n');
 });

@@ -32,6 +32,8 @@ import { scheduleRedisplay } from '../core/redisplay.js';
 import { highlightSnippet, snippetGeneration } from '../syntax/treesit.js';
 import { renderMarkdown } from './markdown.js';
 import { buildAppEmbed, openAgentAppStandalone, disposeAllAgentApps } from './apps.js';
+import { extractPlanApproval, buildPlanEmbed, openPlanBuffer, openMarkdownBuffer, syncPoppedMarkdown } from './plan-view.js';
+import { buildDrawEmbed, disposeAllAgentDiagrams } from './draw-embed.js';
 import { imageMimeType } from '../commands/image.js';
 import { toBase64 } from '../core/clipboard.js';
 import { openExternal } from '../core/open-external.js';
@@ -231,12 +233,14 @@ function promptDecos(a) {
 const promptWidth = (a) => PROMPT.length + (a?.busy ? SPINNER_COLUMNS : 0);
 const SPINNER_COLUMNS = 2; // .agent-spinner's width in style.css
 
-/** Thinking sections, tool calls, and inline HTML apps fold under a one-line header (TAB toggles them). */
+/** Thinking sections, tool calls, inline HTML apps, plans, and diagrams fold under a one-line header (TAB toggles them). */
 const isCommand = (item) => item?.type === 'tool' && item.kind === 'execute';
-const isFoldable = (item) => item?.type === 'thought' || item?.type === 'tool' || item?.type === 'app';
+const isFoldable = (item) => item?.type === 'thought' || item?.type === 'tool' || item?.type === 'app' || item?.type === 'plan-doc' || item?.type === 'draw';
 function isCollapsed(b, item) {
   if (item.collapsed !== undefined) return item.collapsed;
   if (item.type === 'app') return !!item.app?.collapsed;
+  if (item.type === 'draw') return !!item.diagram?.collapsed;
+  if (item.type === 'plan-doc') return false;
   return getVarOr(item.type === 'thought' ? 'agent-thoughts-collapsed' : 'agent-tools-collapsed', true, b);
 }
 
@@ -798,6 +802,47 @@ function render(b) {
           ...(standaloneHint ? [{ from: line.length - standaloneHint.length, to: line.length, face: 'agent-dim' }] : []),
         ],
       });
+    } else if (item.type === 'plan-doc' && item.markdown) {
+      const collapsed = isCollapsed(b, item);
+      const marker = collapsed ? '▸' : '▾';
+      const label = 'Plan';
+      const titleText = item.title || 'Implementation Plan';
+      const standaloneHint = (item.viewerBuf?.live || item.sourceBuf?.live) ? '  [open in buffer]' : '';
+      const head = `${marker} ${label}  `;
+      const line = `${head}${titleText}${standaloneHint}`;
+      const embeds = collapsed ? [] : [buildPlanEmbed(item, { cwd: a.cwd, agentBuffer: b, onToggle: () => toggleFold(b, item) })];
+      push(line, {
+        item,
+        lineFace: 'agent-app-line',
+        ...(embeds.length ? { embeds } : {}),
+        decos: [
+          { from: 0, to: 1, face: 'agent-fold' },
+          { from: 2, to: 2 + label.length, face: 'agent-tool' },
+          { from: head.length, to: head.length + titleText.length, face: 'agent-command' },
+          ...(standaloneHint ? [{ from: line.length - standaloneHint.length, to: line.length, face: 'agent-dim' }] : []),
+        ],
+      });
+    } else if (item.type === 'draw' && item.diagram && !item.diagram.dead) {
+      const diagram = item.diagram;
+      const collapsed = isCollapsed(b, item);
+      const marker = collapsed ? '▸' : '▾';
+      const label = 'Draw';
+      const head = `${marker} ${label}  `;
+      const count = diagram.drawBuf?.draw?.scene?.elements?.length ?? 0;
+      const hint = `  (${count} ${count === 1 ? 'el' : 'els'})`;
+      const line = `${head}${diagram.title}${hint}`;
+      const embeds = collapsed ? [] : [buildDrawEmbed(diagram, { onToggle: () => toggleFold(b, item) })];
+      push(line, {
+        item,
+        lineFace: 'agent-app-line',
+        ...(embeds.length ? { embeds } : {}),
+        decos: [
+          { from: 0, to: 1, face: 'agent-fold' },
+          { from: 2, to: 2 + label.length, face: 'agent-tool' },
+          { from: head.length, to: head.length + diagram.title.length, face: 'agent-command' },
+          { from: line.length - hint.length, to: line.length, face: 'agent-dim' },
+        ],
+      });
     } else if (item.type === 'command-output') {
       indentAll(item.text, '', 'agent-output', item);
     } else if (item.type === 'info' || item.type === 'error') {
@@ -1090,6 +1135,7 @@ function onUpdate(b, { update }) {
       }
       const item = lastItem(a, 'assistant') ?? (a.items.push({ type: 'assistant', text: '' }), a.items.at(-1));
       item.text += blockText(update.content);
+      if (item.sourceBuf?.live) syncPoppedMarkdown(item);
       break;
     }
     case 'agent_thought_chunk': {
@@ -1173,12 +1219,14 @@ const PERMISSION_LABELS = {
 };
 
 /** Build the in-buffer form schema for an ACP session/request_permission prompt. */
-export function permissionFormParams(agentLabel, toolCall, options) {
+export function permissionFormParams(agentLabel, toolCall, options, { isPlanApproval = false, planTitle = null } = {}) {
   const title = toolCall?.title ?? 'the tool call';
   const cmd = toolCall?.rawInput?.command ?? toolCall?.rawInput?.CommandLine;
-  const prompt = cmd && !String(title).includes(String(cmd))
-    ? `${agentLabel} wants to: ${title}\n$ ${cmd}`
-    : `${agentLabel} wants to: ${title}`;
+  const prompt = isPlanApproval
+    ? `${agentLabel} wants to proceed with the plan above${planTitle ? ` (${planTitle})` : ''}.`
+    : (cmd && !String(title).includes(String(cmd))
+      ? `${agentLabel} wants to: ${title}\n$ ${cmd}`
+      : `${agentLabel} wants to: ${title}`);
   const oneOf = (options ?? []).map((o) => {
     const kindLabel = PERMISSION_LABELS[o.kind] ?? o.kind ?? '';
     const name = o.name ?? (kindLabel || o.optionId);
@@ -1224,16 +1272,46 @@ async function requestPermission(b, params) {
     if (allow) return { outcome: { outcome: 'selected', optionId: allow.optionId } };
   }
   if (!options?.length) return { outcome: { outcome: 'cancelled' } };
-  const formParams = permissionFormParams(b.agent.label, tool ?? toolCall, options);
+  const planApproval = extractPlanApproval(toolCall, tool);
+  if (planApproval) {
+    const toolCallId = toolCall?.toolCallId ?? tool?.id ?? null;
+    const existing = toolCallId
+      ? b.agent.items.find((x) => x.type === 'plan-doc' && x.sourceToolCallId === toolCallId)
+      : null;
+    if (existing) {
+      existing.title = planApproval.title;
+      existing.markdown = planApproval.markdown;
+      existing.path = planApproval.path;
+      existing.collapsed = false;
+      syncPoppedMarkdown(existing);
+    } else {
+      b.agent.items.push({
+        type: 'plan-doc',
+        id: `plan-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        sourceToolCallId: toolCallId,
+        title: planApproval.title,
+        markdown: planApproval.markdown,
+        ...(planApproval.path ? { path: planApproval.path } : {}),
+        collapsed: false,
+      });
+    }
+    scheduleRedraw(b);
+  }
+  const formParams = permissionFormParams(
+    b.agent.label,
+    tool ?? toolCall,
+    options,
+    planApproval ? { isPlanApproval: true, planTitle: planApproval.title } : undefined,
+  );
   const res = await enqueueForm(b, () => {
     const form = createForm(formParams);
     form.kind = 'permission';
-    form.permissionTitle = title;
+    form.permissionTitle = planApproval ? `Plan: ${planApproval.title}` : title;
     form.permissionOptions = options;
     return form;
   }, {
     hookParams: params,
-    notifyMessage: '%s needs permission in %s',
+    notifyMessage: planApproval ? '%s has a plan for review in %s' : '%s needs permission in %s',
   });
   if (res?.action === 'accept' && res.content?.permission !== undefined) {
     return { outcome: { outcome: 'selected', optionId: res.content.permission } };
@@ -1599,6 +1677,7 @@ export async function openAgent({ name = getVarOr('agent-default', 'claude-code'
     attachments: [], nextImage: 1, // pasted images waiting to be sent: [{ n, mimeType, data }]
     imageObjs: new Set(), fileImages: new Map(), // blob URLs to free (see releaseImages)
     apps: [],
+    diagrams: [],
     redrawNow: null,
   };
   b.agent.redrawNow = () => scheduleRedraw(b);
@@ -2074,6 +2153,8 @@ defcommand('agent-return', { doc: 'RET: send when in the input; on a link or too
   const item = m?.item;
   if (item?.type === 'thought') return call('agent-toggle-thought');
   if (item?.type === 'app' && item.app && !item.app.dead) return openAgentAppStandalone(item.app, { otherWindow: true });
+  if (item?.type === 'plan-doc' && item.markdown) return openPlanBuffer(item, { cwd: b.agent.cwd, agentBuffer: b, otherWindow: true });
+  if (item?.type === 'draw' && item.diagram?.drawBuf?.live) return displayBuffer(item.diagram.drawBuf, { otherWindow: true });
   const col = b.posAt(b.point.pos).col;
   const link = m?.decos?.find((d) => d.url && d.from <= col && col < d.to);
   if (link) return openAgentLink(b, link.url);
@@ -2101,6 +2182,28 @@ function redrawAt(b, item) {
   if (line >= 0) b.point.set(b.offsetAt(line, 0));
 }
 
+defcommand('agent-open-markdown', { doc: 'Pop the Markdown section at point (or the latest one) out into its own Markdown viewer buffer (C-c o, SPC a o).' }, () => {
+  const b = requireAgent();
+  const a = b.agent;
+  const atPoint = b.point.pos < b.readOnlyBefore.pos ? a.meta[b.lineAt()]?.item : null;
+  if (atPoint?.type === 'plan-doc' && atPoint.markdown) {
+    return openPlanBuffer(atPoint, { cwd: a.cwd, agentBuffer: b, otherWindow: true });
+  }
+  if (atPoint?.type === 'assistant' && atPoint.text?.trim()) {
+    return openMarkdownBuffer(atPoint, { cwd: a.cwd, agentBuffer: b, otherWindow: true, prefix: 'markdown' });
+  }
+  if (atPoint?.type === 'draw' && atPoint.diagram?.drawBuf?.live) {
+    return displayBuffer(atPoint.diagram.drawBuf, { otherWindow: true });
+  }
+  if (atPoint?.type === 'app' && atPoint.app && !atPoint.app.dead) {
+    return openAgentAppStandalone(atPoint.app, { otherWindow: true });
+  }
+  const latest = [...a.items].reverse().find((it) => (it.type === 'plan-doc' && it.markdown) || (it.type === 'assistant' && it.text?.trim()));
+  if (!latest) throw userError('No Markdown section in this conversation');
+  if (latest.type === 'plan-doc') return openPlanBuffer(latest, { cwd: a.cwd, agentBuffer: b, otherWindow: true });
+  return openMarkdownBuffer(latest, { cwd: a.cwd, agentBuffer: b, otherWindow: true, prefix: 'markdown' });
+});
+
 defcommand('agent-toggle-thought', { doc: 'Expand or collapse the thinking or command section at point (TAB).' }, () => {
   const b = requireAgent();
   const item = foldAtPoint(b);
@@ -2111,6 +2214,7 @@ defcommand('agent-toggle-thought', { doc: 'Expand or collapse the thinking or co
 function toggleFold(b, item) {
   item.collapsed = !isCollapsed(b, item);
   if (item.type === 'app' && item.app) item.app.collapsed = item.collapsed;
+  if (item.type === 'draw' && item.diagram) item.diagram.collapsed = item.collapsed;
   redrawAt(b, item);
 }
 
@@ -2495,6 +2599,7 @@ defcommand('agent-new-session', { doc: 'Start a fresh conversation in this buffe
   b.agent.transcript = null; // the next conversation gets its own file
   releaseImages(b.agent);
   disposeAllAgentApps(b);
+  disposeAllAgentDiagrams(b);
   b.agent.items = [];
   b.agent.attachments = [];
   b.agent.tokens = { input: 0, output: 0 };
@@ -2578,6 +2683,7 @@ addHook('kill-buffer-hook', function agentStop(b) {
   saveTranscript(b).catch(() => {});
   if (b.agent.client) b.agent.client.kill();
   disposeAllAgentApps(b);
+  disposeAllAgentDiagrams(b);
   releaseImages(b.agent);
 });
 
@@ -2634,6 +2740,11 @@ export function transcriptMarkdown(b) {
       out.push(fence(item.text), '');
     } else if (item.type === 'app' && item.app) {
       out.push(`_[interactive app: ${item.app.title} (${item.app.id})]_`, '');
+    } else if (item.type === 'plan-doc' && item.markdown) {
+      out.push(`### ${item.title || 'Plan'}`, '', item.markdown, '');
+    } else if (item.type === 'draw' && item.diagram) {
+      const count = item.diagram.drawBuf?.draw?.scene?.elements?.length ?? 0;
+      out.push(`_[draw-mode diagram: ${item.diagram.title} (${count} elements)]_`, '');
     } else if (item.type === 'info' || item.type === 'error') {
       out.push(`_${item.text}_`, '');
     }
@@ -2762,6 +2873,7 @@ defineKey({ keymaps: 'agent-mode-map', states: ['normal', 'insert'] }, {
   'C-c M': 'select-model',
   'C-c n': 'agent-new-session',
   'C-c /': 'agent-slash-command',
+  'C-c o': 'agent-open-markdown',
   'C-c q': 'agent-view-queue',
   'C-c Q': 'agent-queue-prompt',
   'C-c v': 'select-effort',
@@ -2775,6 +2887,7 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
   'a m': 'agent-set-mode',
   'a M': 'select-model',
   'a n': 'agent-new-session',
+  'a o': 'agent-open-markdown',
   'a r': 'agent-restart',
   'a t': 'agent-open-transcript',
   'a T': 'agent-browse-transcripts',

@@ -23,7 +23,7 @@ import { defcommand, defvar, getVarOr, addHook } from '../core/registry.js';
 import { defineMajorMode, setMajorMode, derivedModeP } from '../core/modes.js';
 import { defineKey } from '../core/keymap.js';
 import { getBufferCreate, generateNewBufferName, currentBuffer } from '../core/buffer.js';
-import { selectedWindow, setWindowBuffer, selectWindow, windowList, splitWindow, deleteWindow, switchToPrevBuffer } from '../core/window.js';
+import { selectedWindow, setWindowBuffer, selectWindow, windowList, splitWindow, deleteWindow, switchToPrevBuffer, displayBuffer } from '../core/window.js';
 import { completingRead } from '../core/helm/helm.js';
 import { message } from '../core/echo.js';
 import { writeClipboardText, isMac } from '../core/clipboard.js';
@@ -185,7 +185,7 @@ function sanitize(root) {
 }
 
 /** Render Markdown source to a sanitized DocumentFragment with data-line on its blocks. */
-function renderDocument(src, onCodeReady) {
+export function renderDocument(src, onCodeReady) {
   const state = { slugs: new Set(), onCodeReady };
   const md = makeMarked(state);
   const tokens = md.lexer(src);
@@ -234,9 +234,10 @@ function baseDirectory(v) {
 }
 
 /** The viewer buffer for a Markdown buffer (created on first use). */
-function viewerFor(source) {
+function viewerFor(source, viewerName = null) {
   if (source.mdViewer?.live) return source.mdViewer;
-  const b = getBufferCreate(generateNewBufferName(`*view: ${source.name}*`));
+  const label = viewerName ?? `*view: ${source.name.replace(/^\*|\*$/g, '')}*`;
+  const b = getBufferCreate(generateNewBufferName(label));
   setMajorMode(b, 'markdown-view-mode');
   b.undoEnabled = false;
   b.mdView = {
@@ -270,6 +271,14 @@ function viewerFor(source) {
   b.onTextScale = (steps) => zoom(b, steps);
   source.mdViewer = b;
   return b;
+}
+
+/** Open (or focus) the rendered Markdown viewer buffer for `source`. */
+export function openMarkdownViewer(source, { otherWindow = true, viewerName = null } = {}) {
+  const viewer = viewerFor(source, viewerName);
+  displayBuffer(viewer, { otherWindow });
+  viewer.touch();
+  return viewer;
 }
 
 function rerender(b) {
