@@ -1,7 +1,7 @@
 // Boot: load the core, built-in commands and default keys, then build the frame.
 
 import { installGlobals } from './core/api.js';
-import { runHooks, setHookErrorReporter } from './core/registry.js';
+import { runHooks, setHookErrorReporter, setLocal } from './core/registry.js';
 import { attachEcho, message } from './core/echo.js';
 import { attachWhichKey } from './core/which-key.js';
 import { attachHelm } from './core/helm/helm.js';
@@ -11,7 +11,7 @@ import { getBufferCreate } from './core/buffer.js';
 import { setMajorMode } from './core/modes.js';
 import { initWindows } from './core/window.js';
 import { initFiles } from './core/files.js';
-import { initLoader } from './core/loader.js';
+import { configDirectory, initLoader } from './core/loader.js';
 import { restoreState, startStateSaving } from './core/persist.js';
 import { invalidateMetrics } from './core/view.js';
 import { scheduleRedisplay, setRedisplayErrorReporter } from './core/redisplay.js';
@@ -106,7 +106,13 @@ async function boot() {
   await step('language servers', () => killOrphanLanguageServers());
   await step('debug adapters', () => killOrphanDebugSessions()); // debug sessions don't survive a reload
   let config = null; // { noInit }, once the config directory is known
-  await step('config', async () => { config = await initLoader(); });
+  await step('config', async () => {
+    config = await initLoader();
+    const dir = configDirectory();
+    if (dir && scratch.live && !scratch.locals.has('default-directory')) {
+      setLocal('default-directory', dir, scratch);
+    }
+  });
   // Themes load before init.js so it can pick one with setq('theme', ...). With -q (or
   // no config directory) only the built-in ones load.
   await step('themes', async () => {

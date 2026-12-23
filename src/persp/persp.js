@@ -12,7 +12,7 @@
 // Built in: file buffers (path + point), terminals (directory + command; a fresh shell is
 // started), and plain text buffers such as *scratch* (their contents).
 
-import { defcommand, defvar, getVarOr, setq, addHook, runHooks } from '../core/registry.js';
+import { defcommand, defvar, getVarOr, setq, setLocal, addHook, runHooks } from '../core/registry.js';
 import { defineKey } from '../core/keymap.js';
 import {
   bufferList, getBuffer, getBufferCreate, generateNewBufferName, currentBuffer, findBufferVisiting, renameBuffer,
@@ -93,6 +93,10 @@ function scratchFor(p) {
   if (!b) {
     b = getBufferCreate(name);
     setMajorMode(b, 'scratch-mode');
+    if (!p.remote && name === '*scratch*') {
+      const dir = configDirectory();
+      if (dir) setLocal('default-directory', dir, b);
+    }
   }
   p.buffers.add(b);
   return b;
@@ -227,7 +231,9 @@ defineBufferSerializer('text', {
     let b = getBuffer(desc.name);
     if (b && b.getText() !== data.text && b.length) b = null;
     b ??= getBufferCreate(generateNewBufferName(desc.name));
+    const prevDir = b.locals.get('default-directory');
     if (majorModeInfo(data.mode)) setMajorMode(b, data.mode);
+    if (prevDir && !b.locals.has('default-directory')) setLocal('default-directory', prevDir, b);
     b.setText(data.text);
     b.modified = false;
     return b;

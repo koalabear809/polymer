@@ -22,7 +22,7 @@ import { prefix } from '../vim/core.js';
 import { perspBufferList, currentPersp } from '../persp/persp.js';
 import { PolymerError } from '../core/errors.js';
 import { appInfo, invoke, isTauri } from '../core/host.js';
-import { evalModule, describeLoadError } from '../core/loader.js';
+import { evalModule, describeLoadError, configDirectory } from '../core/loader.js';
 
 // ---------------------------------------------------------------------------
 // M-x
@@ -123,6 +123,8 @@ function ensureScratch() {
   if (!b) {
     b = getBufferCreate('*scratch*');
     setMajorMode(b, 'scratch-mode');
+    const dir = configDirectory();
+    if (dir) setLocal('default-directory', dir, b);
   }
   return b;
 }
