@@ -131,7 +131,7 @@ function isSectionCollapsed(id) {
 // Formatting helpers
 
 const STATUS_ICON = { pending: '…', in_progress: '⟳', running: '⟳', completed: '✓', failed: '✗', cancelled: '⊘', killed: '⊘' };
-const PLAN_ICON = { pending: '○', in_progress: '⟳', completed: '✓' };
+const PLAN_ICON = { pending: '○', in_progress: '⟳', completed: '✓', failed: '✗', skipped: '–' };
 
 export function formatDuration(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
@@ -624,20 +624,76 @@ defineAgentSidebarSection('usage', {
   },
 });
 
+function normalizePlanStatus(status) {
+  if (!status) return 'pending';
+  const s = String(status).toLowerCase();
+  if (s === 'done' || s === 'completed' || s === 'complete' || s === 'finished' || s === 'succeeded' || s === 'success') return 'completed';
+  if (s === 'in_progress' || s === 'in-progress' || s === 'running' || s === 'working' || s === 'active') return 'in_progress';
+  if (s === 'failed' || s === 'error' || s === 'errored') return 'failed';
+  if (s === 'skipped' || s === 'cancelled' || s === 'canceled') return 'skipped';
+  return 'pending';
+}
+
+/** Extract the active plan from native ACP plan items or tool calls (Antigravity update_steps, Claude Code TodoWrite). */
+export function extractPlan(a) {
+  const items = a?.items;
+  if (!Array.isArray(items)) return null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (!item) continue;
+    if (item.type === 'plan' && Array.isArray(item.entries)) {
+      return {
+        item,
+        entries: item.entries.map((e) => ({
+          content: String(e?.content ?? e?.title ?? ''),
+          status: normalizePlanStatus(e?.status),
+        })),
+      };
+    }
+    if (item.type !== 'tool') continue;
+    const name = toolNameOf(item);
+    const title = String(item.title ?? '');
+    const raw = item.rawInput && typeof item.rawInput === 'object' ? item.rawInput : null;
+    if (!raw) continue;
+    // Antigravity: update_steps ({ steps: [{ title, status }] })
+    if ((/^update_steps$/i.test(name) || /\bupdate_steps\b/i.test(title)) && Array.isArray(raw.steps)) {
+      return {
+        item,
+        entries: raw.steps.map((s) => ({
+          content: String(s?.title ?? s?.content ?? ''),
+          status: normalizePlanStatus(s?.status),
+        })),
+      };
+    }
+    // Claude Code: TodoWrite ({ todos: [{ content, status }] })
+    if ((/^TodoWrite$/i.test(name) || /\bTodoWrite\b/i.test(title)) && Array.isArray(raw.todos)) {
+      return {
+        item,
+        entries: raw.todos.map((t) => ({
+          content: String(t?.content ?? t?.title ?? ''),
+          status: normalizePlanStatus(t?.status),
+        })),
+      };
+    }
+  }
+  return null;
+}
+
 // 4. Plan
 defineAgentSidebarSection('plan', {
   title: 'Plan',
   badge: ({ agent: a }) => {
-    const plan = a.items?.find((i) => i.type === 'plan');
+    const plan = extractPlan(a);
     if (!plan?.entries?.length) return null;
     const done = plan.entries.filter((e) => e.status === 'completed').length;
     return `${done}/${plan.entries.length}`;
   },
   render: ({ buffer: b, agent: a, cols }) => {
-    const plan = a.items?.find((i) => i.type === 'plan');
+    const plan = extractPlan(a);
     if (!plan?.entries?.length) return [{ text: '  (no active plan)', key: 'plan:empty', face: 'sidebar-dim' }];
     return plan.entries.map((e, idx) => {
       const icon = PLAN_ICON[e.status] ?? '○';
+      const iconFace = e.status === 'skipped' ? 'agent-status-cancelled' : `agent-status-${e.status}`;
       const prefix = `  ${icon} `;
       const body = truncate(e.content, cols ? Math.max(8, cols - prefix.length) : 0);
       const text = `${prefix}${body}`;
@@ -646,10 +702,10 @@ defineAgentSidebarSection('plan', {
         key: `plan:${idx}`,
         col: 2,
         faces: [
-          { from: 2, to: 3, face: `agent-status-${e.status}` },
-          { from: prefix.length, to: text.length, face: e.status === 'completed' ? 'agent-done' : 'sidebar-item' },
+          { from: 2, to: 3, face: iconFace },
+          { from: prefix.length, to: text.length, face: e.status === 'completed' || e.status === 'skipped' ? 'agent-done' : 'sidebar-item' },
         ],
-        action: () => jumpToAgentItem(b, plan),
+        action: () => jumpToAgentItem(b, plan.item),
       };
     });
   },

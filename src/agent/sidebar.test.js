@@ -8,6 +8,7 @@ import { setq, getVarOr } from '../core/registry.js';
 import { initWindows } from '../core/window.js';
 import { initPerspectives, perspSwitch, perspAddBuffer, currentPersp } from '../persp/persp.js';
 import {
+  extractPlan,
   extractSubagents,
   extractTouchedFiles,
   recordSubagentUpdate,
@@ -207,6 +208,83 @@ test('sections are customizable via agent-sidebar-sections, agent-sidebar-collap
     setq('agent-sidebar-collapsed', prevCollapsed, null);
     setq('agent-sidebar-compact', prevCompact, null);
   }
+});
+
+test('extractPlan reads Antigravity update_steps, Claude Code TodoWrite, and native ACP plans', () => {
+  const agy = {
+    items: [
+      {
+        type: 'tool',
+        id: 'u1',
+        title: 'Run update_steps',
+        rawInput: { steps: [{ title: 'Old step', status: 'in_progress' }] },
+      },
+      {
+        type: 'tool',
+        id: 'u2',
+        title: 'Run update_steps',
+        rawInput: {
+          steps: [
+            { title: 'Inspect code', status: 'done' },
+            { title: 'Patch sidebar', status: 'in_progress' },
+            { title: 'Optional cleanup', status: 'skipped' },
+            { title: 'Verify fix', status: 'failed' },
+          ],
+        },
+      },
+      // In-flight call with no rawInput yet should fall back to u2.
+      { type: 'tool', id: 'u3', title: 'Run update_steps' },
+    ],
+  };
+  const extracted = extractPlan(agy);
+  assert.equal(extracted.item.id, 'u2');
+  assert.deepEqual(extracted.entries, [
+    { content: 'Inspect code', status: 'completed' },
+    { content: 'Patch sidebar', status: 'in_progress' },
+    { content: 'Optional cleanup', status: 'skipped' },
+    { content: 'Verify fix', status: 'failed' },
+  ]);
+
+  const b = makeFakeAgentBuffer('AgyPlan', { items: agy.items });
+  const prevSections = getVarOr('agent-sidebar-sections', null, null);
+  try {
+    setq('agent-sidebar-sections', ['plan'], null);
+    const texts = renderAgentSidebarItems(b, { cols: 40 }).map((i) => (typeof i === 'string' ? i : i.text));
+    assert.ok(texts.includes('▾ Plan (1/4)'));
+    assert.ok(texts.includes('  ✓ Inspect code'));
+    assert.ok(texts.includes('  ⟳ Patch sidebar'));
+    assert.ok(texts.includes('  – Optional cleanup'));
+    assert.ok(texts.includes('  ✗ Verify fix'));
+  } finally {
+    setq('agent-sidebar-sections', prevSections, null);
+  }
+
+  const claude = {
+    items: [
+      {
+        type: 'tool',
+        id: 't1',
+        title: 'TodoWrite',
+        rawInput: {
+          todos: [
+            { content: 'Write tests', status: 'completed' },
+            { content: 'Run tests', status: 'pending' },
+          ],
+        },
+      },
+    ],
+  };
+  assert.deepEqual(extractPlan(claude).entries, [
+    { content: 'Write tests', status: 'completed' },
+    { content: 'Run tests', status: 'pending' },
+  ]);
+
+  const native = {
+    items: [{ type: 'plan', entries: [{ content: 'Native step', status: 'in_progress' }] }],
+  };
+  assert.deepEqual(extractPlan(native).entries, [
+    { content: 'Native step', status: 'in_progress' },
+  ]);
 });
 
 test('empty state renders cleanly when perspective has no agent session', () => {
