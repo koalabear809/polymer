@@ -199,13 +199,6 @@ export function setAgentFont(overrides = {}) {
   }
   return setq('agent-font', Object.keys(next).length ? next : null, null);
 }
-defvar('agent-steer-presets', {
-  concise: { label: 'Concise', prompt: 'Be extremely concise in your responses. Provide only essential information.' },
-  verbose: { label: 'Verbose', prompt: 'Be detailed and thorough in your explanations. Include examples and context.' },
-  teaching: { label: 'Teaching', prompt: 'Explain concepts in a teaching style. Break down complex ideas into simple steps.' },
-  debugging: { label: 'Debugging', prompt: 'Focus on debugging and problem-solving. Analyze issues methodically.' },
-  code: { label: 'Code-focused', prompt: 'Focus on writing clean, well-documented code. Prioritize code quality.' },
-}, { doc: 'Preset steering prompts. Keys are preset IDs, values are { label, prompt }.' });
 defvar('agent-thoughts-collapsed', true, { doc: 'Show thinking sections collapsed to their "Thinking" line by default (TAB on one toggles it; S-TAB toggles all sections).' });
 defvar('agent-tools-collapsed', true, { doc: 'Show tool calls (commands, searches, reads, edits, ...) collapsed to their header line by default (TAB on one shows its details; S-TAB toggles all sections).' });
 defvar('agent-show-banner', false, { doc: 'Show the legacy session header line at the top of agent windows (replaced by the agent sidebar; contents: agent-header-fields).' });
@@ -673,7 +666,6 @@ function render(b) {
   const sub = [
     mode && `mode: ${mode.name}`,
     modelInfo && `model: ${modelInfo.label || a.currentModel}`,
-    a.steerPrompts.length > 0 && `steer: ${a.steerPrompts.map(s => s.label).join(', ')}`,
     a.status,
   ].filter(Boolean).join('  ·  ');
   push(sub, { decos: [{ from: 0, to: sub.length, face: 'agent-dim' }] });
@@ -1603,7 +1595,6 @@ export async function openAgent({ name = getVarOr('agent-default', 'claude-code'
     modes: null, currentMode: null, currentModel: null, models: null, 
     commands: [], mcpServers: [], subagentEvents: new Map(),
     client: null, sessionId: null, promptQueue: [], processingQueue: false,
-    steerPrompts: [], // Active steering prompts
     tokens: { input: 0, output: 0 }, // Token usage tracking
     attachments: [], nextImage: 1, // pasted images waiting to be sent: [{ n, mimeType, data }]
     imageObjs: new Set(), fileImages: new Map(), // blob URLs to free (see releaseImages)
@@ -1808,16 +1799,8 @@ function requireAgent() {
 }
 
 /** Turn "@path" mentions into resource links the agent can read. */
-async function promptBlocks(text, cwd, steerPrompts = [], images = []) {
-  const blocks = [];
-  
-  // Add steering prompts first (as system-level guidance)
-  if (steerPrompts.length > 0) {
-    const steerText = steerPrompts.map(s => s.prompt).join('\n\n');
-    blocks.push({ type: 'text', text: `[Steering guidance: ${steerText}]\n\n` });
-  }
-  
-  blocks.push({ type: 'text', text });
+async function promptBlocks(text, cwd, images = []) {
+  const blocks = [{ type: 'text', text }];
   for (const im of images) blocks.push({ type: 'image', mimeType: im.mimeType, data: im.data });
   
   const seen = new Set();
@@ -1915,7 +1898,7 @@ export async function agentSend(b, text, options = {}) {
   scheduleTranscriptSave(b);
   b.point.set(b.length);
   try {
-    const res = await a.client.prompt(a.sessionId, await promptBlocks(text, a.cwd, a.steerPrompts, images));
+    const res = await a.client.prompt(a.sessionId, await promptBlocks(text, a.cwd, images));
     await finishTurn(b);
     
     // Update token usage if provided
@@ -2030,73 +2013,6 @@ defcommand('agent-view-queue', { doc: 'View and manage the prompt queue.' }, asy
       message('Removed from queue: %s', removed.slice(0, 40));
     }
     pruneAttachments(b);
-    scheduleRedraw(b);
-  } catch (e) {
-    // User cancelled
-  }
-});
-
-defcommand('agent-add-steer', { doc: 'Add a steering prompt to guide agent behavior.' }, async () => {
-  const b = requireAgent();
-  const a = b.agent;
-  const presets = getVarOr('agent-steer-presets', {}, b);
-  
-  const choices = [
-    ...Object.entries(presets).map(([id, info]) => ({
-      label: info.label || id,
-      value: { type: 'preset', id, ...info },
-      annotation: info.prompt?.slice(0, 80),
-    })),
-    { label: '── Custom steering prompt ──', value: { type: 'custom' }, annotation: '' },
-  ];
-  
-  const choice = await completingRead('Add steering: ', choices);
-  
-  if (choice.type === 'custom') {
-    const { readFromMinibuffer } = await import('../core/helm/helm.js');
-    const customPrompt = await readFromMinibuffer('Custom steering prompt: ');
-    if (!customPrompt.trim()) return;
-    a.steerPrompts.push({ label: 'Custom', prompt: customPrompt });
-    message('Added custom steering prompt');
-  } else {
-    // Check if already active
-    if (a.steerPrompts.some(s => s.label === choice.label)) {
-      message('Steering "%s" already active', choice.label);
-      return;
-    }
-    a.steerPrompts.push({ label: choice.label, prompt: choice.prompt });
-    message('Added steering: %s', choice.label);
-  }
-  scheduleRedraw(b);
-});
-
-defcommand('agent-remove-steer', { doc: 'Remove an active steering prompt.' }, async () => {
-  const b = requireAgent();
-  const a = b.agent;
-  
-  if (a.steerPrompts.length === 0) {
-    message('No active steering prompts');
-    return;
-  }
-  
-  const choices = [
-    ...a.steerPrompts.map((s, i) => ({
-      label: s.label,
-      value: { action: 'remove', index: i },
-      annotation: s.prompt?.slice(0, 60),
-    })),
-    { label: '── Clear all ──', value: { action: 'clear' }, annotation: '' },
-  ];
-  
-  try {
-    const choice = await completingRead('Remove steering: ', choices);
-    if (choice.action === 'clear') {
-      a.steerPrompts = [];
-      message('All steering cleared');
-    } else if (choice.action === 'remove') {
-      const removed = a.steerPrompts.splice(choice.index, 1)[0];
-      message('Removed steering: %s', removed.label);
-    }
     scheduleRedraw(b);
   } catch (e) {
     // User cancelled
@@ -2848,8 +2764,6 @@ defineKey({ keymaps: 'agent-mode-map', states: ['normal', 'insert'] }, {
   'C-c /': 'agent-slash-command',
   'C-c q': 'agent-view-queue',
   'C-c Q': 'agent-queue-prompt',
-  'C-c s': 'agent-add-steer',
-  'C-c S': 'agent-remove-steer',
   'C-c v': 'select-effort',
 });
 defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
@@ -2867,7 +2781,5 @@ defineKey({ keymaps: 'global', states: ['normal', 'visual'], prefix: 'SPC' }, {
   'a v': 'select-effort',
   'a q': 'agent-view-queue',
   'a Q': 'agent-queue-prompt',
-  'a S': 'agent-add-steer',
-  'a R': 'agent-remove-steer',
 });
 

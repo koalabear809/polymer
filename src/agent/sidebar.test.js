@@ -39,7 +39,6 @@ function makeFakeAgentBuffer(name, overrides = {}) {
     mcpServers: [{ name: 'polymer', type: 'http', url: 'http://localhost:1234' }],
     subagentEvents: new Map(),
     promptQueue: [],
-    steerPrompts: [],
     tokens: { input: 1200, output: 340 },
     context: { used: 42_000, size: 1_000_000 },
     cost: { amount: 0.0123, currency: 'USD' },
@@ -141,7 +140,7 @@ test('extractTouchedFiles deduplicates and upgrades read -> edit while keeping r
   ]);
 });
 
-test('sessions section only lists active (!dead) agent buffers in the current perspective', () => {
+test('perspectiveAgentBuffers only lists active (!dead) agent buffers in the current perspective, and sidebar omits steering and sessions sections', () => {
   const scratch = getBufferCreate('*test-persp-scratch*');
   initWindows(null, scratch);
   initPerspectives();
@@ -163,9 +162,8 @@ test('sessions section only lists active (!dead) agent buffers in the current pe
 
   const items = renderAgentSidebarItems(aLive, { cols: 36, now: 1_700_000_010_000 });
   const texts = items.map((i) => (typeof i === 'string' ? i : i.text));
-  assert.ok(texts.some((t) => t.includes('alpha') && t.includes('●')));
-  assert.ok(!texts.some((t) => t.includes('beta')));
-  assert.ok(!texts.some((t) => t.includes('alpha-dead')));
+  assert.ok(!texts.some((t) => t.startsWith('▾ Sessions') || t.startsWith('▸ Sessions')));
+  assert.ok(!texts.some((t) => t.startsWith('▾ Steering') || t.startsWith('▸ Steering')));
 });
 
 test('sections are customizable via agent-sidebar-sections, agent-sidebar-collapsed, and defineAgentSidebarSection', () => {
@@ -174,7 +172,6 @@ test('sections are customizable via agent-sidebar-sections, agent-sidebar-collap
       { type: 'plan', entries: [{ content: 'Step 1', status: 'completed' }, { content: 'Step 2', status: 'in_progress' }] },
     ],
     promptQueue: ['Follow-up task'],
-    steerPrompts: [{ label: 'Concise', prompt: 'Be concise' }],
   });
 
   defineAgentSidebarSection('my-custom', {
@@ -187,7 +184,7 @@ test('sections are customizable via agent-sidebar-sections, agent-sidebar-collap
   const prevCollapsed = getVarOr('agent-sidebar-collapsed', null, null);
   const prevCompact = getVarOr('agent-sidebar-compact', null, null);
   try {
-    setq('agent-sidebar-sections', ['my-custom', 'plan', 'queue', 'steering'], null);
+    setq('agent-sidebar-sections', ['my-custom', 'plan', 'queue'], null);
     setq('agent-sidebar-collapsed', ['queue'], null);
     setq('agent-sidebar-compact', true, null);
 
@@ -199,8 +196,6 @@ test('sections are customizable via agent-sidebar-sections, agent-sidebar-collap
     assert.ok(texts.includes('▾ Plan (1/2)'));
     assert.ok(texts.includes('▸ Queue (1)'));
     assert.ok(!texts.some((t) => t.includes('Follow-up task'))); // collapsed
-    assert.ok(texts.includes('▾ Steering (1)'));
-    assert.ok(texts.some((t) => t.includes('Concise')));
     // Compact mode has no blank separator lines.
     assert.ok(!texts.includes(''));
   } finally {

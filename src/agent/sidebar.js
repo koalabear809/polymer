@@ -1,12 +1,12 @@
 // Agent session sidebar: a customizable left sidebar showing live session state,
 // controls, usage, plan, active subagents, tools/terminals, touched files, queue,
-// steering, active sessions in the current perspective, and transcript/meta info.
+// and transcript/meta info.
 //
 // Replaces the legacy top headerLine banner. Mutually exclusive with other sidebars on
 // the same edge (e.g. filetree), and stays open when switching to non-agent buffers.
 //
 // Text-based customization (init.js):
-//   setq('agent-sidebar-sections', ['session', 'model', 'usage', 'subagents', 'plan', 'tools', 'files', 'queue', 'steering', 'sessions', 'meta'])
+//   setq('agent-sidebar-sections', ['session', 'model', 'usage', 'subagents', 'plan', 'tools', 'files', 'queue', 'meta'])
 //   setq('agent-sidebar-collapsed', ['files', 'meta'])
 //   setq('agent-sidebar-compact', false)
 //   setq('agent-sidebar-width', 300)
@@ -35,7 +35,7 @@ import {
 export const AGENT_SIDEBAR_ID = 'agent-session';
 
 const DEFAULT_SECTIONS = [
-  'session', 'model', 'usage', 'subagents', 'plan', 'tools', 'files', 'queue', 'steering', 'sessions', 'meta',
+  'session', 'model', 'usage', 'subagents', 'plan', 'tools', 'files', 'queue', 'meta',
 ];
 
 defvar('agent-sidebar-enabled', true, {
@@ -51,7 +51,7 @@ defvar('agent-sidebar-auto-open', 'on-open', {
   doc: 'When to open the agent sidebar automatically: "on-open" (when starting/opening an agent), "always" (when focusing any agent buffer), or false.',
 });
 defvar('agent-sidebar-sections', [...DEFAULT_SECTIONS], {
-  doc: 'Ordered list of section IDs (or { id, title, render } objects) shown in the agent sidebar. Built-ins: session, model, usage, subagents, plan, tools, files, queue, steering, sessions, meta.',
+  doc: 'Ordered list of section IDs (or { id, title, render } objects) shown in the agent sidebar. Built-ins: session, model, usage, subagents, plan, tools, files, queue, meta.',
 });
 defvar('agent-sidebar-collapsed', ['files', 'meta'], {
   doc: 'Section IDs that start collapsed in the agent sidebar (TAB toggles a section, S-TAB toggles all).',
@@ -541,31 +541,6 @@ defineAgentSidebarSection('model', {
     if (mode || a.modes?.availableModes?.length) {
       rows.push(kvRow('Mode', mode?.name ?? a.currentMode ?? 'default', { key: 'model:mode', action: runAgentCmd(b, 'agent-set-mode'), cols }));
     }
-
-    // Action links
-    if (a.busy) {
-      rows.push({
-        text: '  [Cancel turn]',
-        key: 'model:cancel',
-        col: 2,
-        faces: [{ from: 2, to: 15, face: 'agent-status-failed' }],
-        action: runAgentCmd(b, 'agent-cancel'),
-      });
-    }
-    rows.push({
-      text: '  [New session]',
-      key: 'model:new',
-      col: 2,
-      faces: [{ from: 2, to: 15, face: 'agent-sidebar-action' }],
-      action: runAgentCmd(b, 'agent-new-session'),
-    });
-    rows.push({
-      text: '  [Restart agent]',
-      key: 'model:restart',
-      col: 2,
-      faces: [{ from: 2, to: 17, face: 'agent-sidebar-action' }],
-      action: runAgentCmd(b, 'agent-restart'),
-    });
     return rows;
   },
 });
@@ -905,81 +880,7 @@ defineAgentSidebarSection('queue', {
   },
 });
 
-// 8b. Steering
-defineAgentSidebarSection('steering', {
-  title: 'Steering',
-  badge: ({ agent: a }) => (a.steerPrompts?.length ? `${a.steerPrompts.length}` : null),
-  render: ({ buffer: b, agent: a, cols }) => {
-    const steers = a.steerPrompts ?? [];
-    const rows = steers.map((s, idx) => {
-      const prefix = '  • ';
-      const body = truncate(s.label, cols ? Math.max(8, cols - prefix.length) : 0);
-      return {
-        text: `${prefix}${body}`,
-        key: `steer:${idx}:${s.label}`,
-        col: 2,
-        faces: [
-          { from: 2, to: 3, face: 'agent-prompt' },
-          { from: prefix.length, to: prefix.length + body.length, face: 'sidebar-item' },
-        ],
-        action: runAgentCmd(b, 'agent-remove-steer'),
-      };
-    });
-    rows.push({
-      text: '  [+ Add steering]',
-      key: 'steer:add',
-      col: 2,
-      faces: [{ from: 2, to: 18, face: 'agent-sidebar-action' }],
-      action: runAgentCmd(b, 'agent-add-steer'),
-    });
-    return rows;
-  },
-});
-
-// 9. Active Sessions (current perspective only)
-defineAgentSidebarSection('sessions', {
-  title: 'Sessions',
-  badge: ({ sessions }) => (sessions.length ? `${sessions.length}` : null),
-  render: ({ buffer: current, sessions, cols }) => {
-    if (!sessions.length) {
-      return [{
-        text: '  [+ Open agent]',
-        key: 'sessions:open',
-        col: 2,
-        faces: [{ from: 2, to: 16, face: 'agent-sidebar-action' }],
-        action: () => call('agent'),
-      }];
-    }
-    return sessions.map((sb) => {
-      const sa = sb.agent;
-      const isCur = sb === current;
-      const mark = isCur ? '●' : '○';
-      const stateIcon = sa.form ? '?' : (sa.busy ? '⟳' : '✓');
-      const stateFace = sa.form ? 'agent-form-mark' : (sa.busy ? 'agent-status-in_progress' : 'agent-status-completed');
-      const prefix = `  ${mark} ${stateIcon} `;
-      const label = `${sa.label}: ${basename(sa.cwd)}`;
-      const shown = truncate(label, cols ? Math.max(8, cols - prefix.length) : 0);
-      const text = `${prefix}${shown}`;
-      return {
-        text,
-        key: `session-buf:${sb.name}`,
-        col: 2,
-        faces: [
-          { from: 2, to: 3, face: isCur ? 'agent-prompt' : 'sidebar-dim' },
-          { from: 4, to: 5, face: stateFace },
-          { from: prefix.length, to: text.length, face: isCur ? 'agent-title' : 'sidebar-item' },
-        ],
-        action: () => {
-          pinAgentBuffer(sb);
-          setWindowBuffer(selectedWindow(), sb);
-          scheduleSidebarRefresh();
-        },
-      };
-    });
-  },
-});
-
-// 10. Transcript & Meta
+// 9. Transcript & Meta
 defineAgentSidebarSection('meta', {
   title: 'Meta',
   render: ({ buffer: b, agent: a, cols }) => {
@@ -1016,7 +917,6 @@ defineAgentSidebarSection('meta', {
 
 export function renderAgentSidebarItems(targetBuffer, { cols = null, now = Date.now(), persp = currentPersp() } = {}) {
   const perspName = persp?.name ?? null;
-  const sessions = perspectiveAgentBuffers(persp);
   const items = [];
 
   const titleLeft = 'Agent';
@@ -1058,7 +958,7 @@ export function renderAgentSidebarItems(targetBuffer, { cols = null, now = Date.
   const compact = !!getVarOr('agent-sidebar-compact', false, null);
   const subagents = extractSubagents(a);
   const files = extractTouchedFiles(a);
-  const ctx = { buffer: targetBuffer, agent: a, cols, now, compact, subagents, files, sessions, persp };
+  const ctx = { buffer: targetBuffer, agent: a, cols, now, compact, subagents, files, persp };
 
   const configured = getVarOr('agent-sidebar-sections', DEFAULT_SECTIONS, null);
   for (const entry of configured) {
