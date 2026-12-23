@@ -287,6 +287,52 @@ test('extractPlan reads Antigravity update_steps, Claude Code TodoWrite, and nat
   ]);
 });
 
+test('subagents section shows active subagents only by default', () => {
+  const b = makeFakeAgentBuffer('ActiveOnlySubs', {
+    items: [
+      {
+        type: 'tool',
+        id: 's-active',
+        toolName: 'invoke_subagent',
+        title: 'invoke_subagent',
+        status: 'in_progress',
+        startedAt: 1_700_000_000_000,
+        rawInput: { TypeName: 'research', Role: 'Active Explorer', Prompt: 'Working' },
+      },
+      {
+        type: 'tool',
+        id: 's-done',
+        toolName: 'invoke_subagent',
+        title: 'invoke_subagent',
+        status: 'completed',
+        startedAt: 1_699_999_990_000,
+        endedAt: 1_699_999_995_000,
+        rawInput: { TypeName: 'research', Role: 'Finished Explorer', Prompt: 'Done' },
+      },
+    ],
+  });
+
+  const prevSections = getVarOr('agent-sidebar-sections', null, null);
+  try {
+    setq('agent-sidebar-sections', ['subagents'], null);
+    const texts = renderAgentSidebarItems(b, { cols: 40, now: 1_700_000_010_000 }).map((i) => (typeof i === 'string' ? i : i.text));
+    assert.ok(texts.includes('▾ Subagents (1 active)'));
+    assert.ok(texts.some((t) => t.includes('Active Explorer')));
+    assert.ok(!texts.some((t) => t.includes('Finished Explorer')));
+    assert.ok(!texts.some((t) => t.includes('more finished')));
+
+    // When only completed subagents remain, show clean empty state with no count badge.
+    b.agent.items[0].status = 'completed';
+    const doneTexts = renderAgentSidebarItems(b, { cols: 40, now: 1_700_000_010_000 }).map((i) => (typeof i === 'string' ? i : i.text));
+    assert.ok(doneTexts.includes('▾ Subagents'));
+    assert.ok(doneTexts.includes('  (none active)'));
+    assert.ok(!doneTexts.some((t) => t.includes('Finished Explorer')));
+    assert.ok(!doneTexts.some((t) => t.includes('more finished')));
+  } finally {
+    setq('agent-sidebar-sections', prevSections, null);
+  }
+});
+
 test('empty state renders cleanly when perspective has no agent session', () => {
   const items = renderAgentSidebarItems(null, { cols: 40, persp: { name: 'empty-p', buffers: new Set() } });
   const texts = items.map((i) => (typeof i === 'string' ? i : i.text));

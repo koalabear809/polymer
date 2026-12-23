@@ -65,7 +65,7 @@ defvar('agent-sidebar-max-tools', 8, {
 defvar('agent-sidebar-max-files', 12, {
   doc: 'Maximum number of touched files shown in the Files section.',
 });
-defvar('agent-sidebar-max-completed-subagents', 5, {
+defvar('agent-sidebar-max-completed-subagents', 0, {
   doc: 'Maximum number of completed/failed subagents kept visible in the Subagents section (0 shows active only).',
 });
 defvar('agent-sidebar-subagent-detectors', [], {
@@ -717,11 +717,12 @@ defineAgentSidebarSection('subagents', {
   badge: ({ subagents }) => {
     if (!subagents.length) return null;
     const active = subagents.filter(isSubagentActive).length;
-    return active ? `${active} active` : `${subagents.length}`;
+    if (active) return `${active} active`;
+    const maxDone = getVarOr('agent-sidebar-max-completed-subagents', 0, null);
+    return maxDone > 0 ? `${subagents.length}` : null;
   },
   render: ({ buffer: b, subagents, cols, now, compact }) => {
-    if (!subagents.length) return [{ text: '  (none)', key: 'subagents:empty', face: 'sidebar-dim' }];
-    const maxDone = getVarOr('agent-sidebar-max-completed-subagents', 5, null);
+    const maxDone = getVarOr('agent-sidebar-max-completed-subagents', 0, null);
     const active = subagents.filter(isSubagentActive);
     const done = maxDone > 0 ? subagents.filter((s) => !isSubagentActive(s)).slice(0, maxDone) : [];
     const shown = [...active, ...done];
@@ -761,9 +762,11 @@ defineAgentSidebarSection('subagents', {
         }
       }
     }
-    const hiddenDone = subagents.filter((s) => !isSubagentActive(s)).length - done.length;
-    if (hiddenDone > 0) {
-      rows.push({ text: `  … ${hiddenDone} more finished`, key: 'subagents:more', face: 'sidebar-dim' });
+    if (maxDone > 0) {
+      const hiddenDone = subagents.filter((s) => !isSubagentActive(s)).length - done.length;
+      if (hiddenDone > 0) {
+        rows.push({ text: `  … ${hiddenDone} more finished`, key: 'subagents:more', face: 'sidebar-dim' });
+      }
     }
     return rows;
   },
