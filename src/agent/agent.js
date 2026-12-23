@@ -67,6 +67,7 @@ defvar('agent-default-model', null, { doc: 'Model ID to switch new agent session
 defvar('agent-default-mode', null, { doc: 'Mode ID to switch new agent sessions to (nil keeps the agent\'s own default).' });
 defvar('agent-wrap-column', 0, { doc: 'Hard-wrap agent text at this column so wrapped lines are real lines: "auto" (window width), a number, or 0 to disable (default; agent buffers soft-wrap and reflow on resize).' });
 defvar('agent-render-markdown', true, { doc: 'Show the agent\'s Markdown formatted (markup hidden, lists as bullets, styled tables) rather than as raw text with highlighting. Saved transcripts are always the raw Markdown.' });
+defvar('agent-inline-images', true, { doc: 'Render inline previews below local image links (e.g. [shot.png](file:///path/shot.png)) in assistant responses, in addition to ![alt](src).' });
 defvar('agent-table-style', 'ui', {
   doc: 'How Markdown tables are rendered in agent buffers: "ui" (default; styled HTML grid cells that work nicely with proportional fonts and wrap natively) or "box" (classic monospace box-drawing characters).',
 });
@@ -439,20 +440,27 @@ function releaseImages(a) {
   a.fileImages.clear();
 }
 
+/** Resolve a local image URL/path (file://, absolute, or relative to cwd), or return null. */
+export function localImagePath(src, cwd = '/') {
+  if (!src || /^data:image\//i.test(src)) return null;
+  if (/^[a-z][\w+.-]+:/i.test(src) && !/^file:/i.test(src)) return null; // http:, https:, ... (C: has a 1-letter scheme, so it falls through)
+  let path = src.replace(/^file:\/\//i, '').split(/[?#]/)[0];
+  try { path = decodeURIComponent(path); } catch { /* keep it as written */ }
+  if (/^\/[A-Za-z]:/.test(path)) path = path.slice(1); // file:///C:/x -> C:/x
+  path = expandFileName(path.replace(/\\/g, '/'), asDirectory(cwd));
+  return imageMimeType(path) ? path : null;
+}
+
 /**
- * What to show for ![alt](src) in the agent's Markdown: data: URLs and local image files
- * (absolute, file://, or relative to the agent's directory). Remote images aren't loaded
- * (the webview's CSP blocks them); null also while a file is still being read.
+ * What to show for ![alt](src) (or local image links) in the agent's Markdown: data: URLs
+ * and local image files (absolute, file://, or relative to the agent's directory). Remote
+ * images aren't loaded (the webview's CSP blocks them); null also while a file is still being read.
  */
 function markdownImageUrl(b, src) {
   if (/^data:image\//i.test(src)) return src;
-  if (/^[a-z][\w+.-]+:/i.test(src) && !/^file:/i.test(src)) return null; // http:, https:, ... (C: has a 1-letter scheme, so it falls through)
-  let path = src.replace(/^file:\/\//i, '');
-  try { path = decodeURIComponent(path); } catch { /* keep it as written */ }
-  if (/^\/[A-Za-z]:/.test(path)) path = path.slice(1); // file:///C:/x -> C:/x
-  path = expandFileName(path.replace(/\\/g, '/'), asDirectory(b.agent.cwd));
+  const path = localImagePath(src, b.agent.cwd);
+  if (!path || !isTauri) return null;
   const type = imageMimeType(path);
-  if (!type || !isTauri) return null;
   const { fileImages } = b.agent;
   if (fileImages.has(path)) return fileImages.get(path);
   fileImages.set(path, null);
@@ -696,8 +704,17 @@ function render(b) {
       const images = (item.images ?? []).map((im) => ({ src: imageUrl(a, im), alt: 'image' }));
       shown.forEach((l, k) => push(l, { decos: [{ from: 0, to: l.length, face: 'agent-user' }], item, ...(k === shown.length - 1 ? { images } : {}) }));
     } else if (item.type === 'assistant') {
+      const inlineImages = getVarOr('agent-inline-images', true, b);
       for (const l of assistantMarkdown(b, item, wrapAt ?? windowColumns(b))) {
-        const images = l.decos.filter((d) => d.picture).map((d) => ({ src: markdownImageUrl(b, d.url), alt: d.alt })).filter((im) => im.src);
+        const seen = new Set();
+        const images = [];
+        for (const d of l.decos) {
+          if (!d.picture && !(inlineImages && d.url && localImagePath(d.url, a.cwd))) continue;
+          const src = markdownImageUrl(b, d.url);
+          if (!src || seen.has(src)) continue;
+          seen.add(src);
+          images.push({ src, alt: d.alt ?? d.url });
+        }
         push(l.text, {
           decos: l.decos,
           item,

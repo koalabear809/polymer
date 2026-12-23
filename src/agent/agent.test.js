@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../vim/test-dom.js';
-import { polymerMcpTool, parseAgentLink, permissionFormParams } from './agent.js';
+import { polymerMcpTool, parseAgentLink, permissionFormParams, localImagePath } from './agent.js';
 import { createForm, formContent } from './form.js';
 import { extractPlanApproval, openMarkdownBuffer, openPlanBuffer, syncPoppedMarkdown } from './plan-view.js';
 import { initWindows } from '../core/window.js';
@@ -214,4 +214,26 @@ test('openPlanBuffer and openMarkdownBuffer pop markdown sections into standalon
   assert.equal(msgViewer.mode, 'markdown-view-mode');
   assert.ok(msgViewer.name.includes('Summary'));
   assert.equal(msgItem.sourceBuf.getText(), '## Summary\n\nAll checks passed.\n');
+});
+
+test('localImagePath resolves local image links and skips non-images, remote URLs, and data URLs', () => {
+  assert.equal(
+    localImagePath('file:///Users/bryan/scratch/assistant-markdown-preview.png', '/repo'),
+    '/Users/bryan/scratch/assistant-markdown-preview.png',
+  );
+  assert.equal(
+    localImagePath('file:///Users/bryan/my%20shot.webp?v=2#top', '/repo'),
+    '/Users/bryan/my shot.webp',
+  );
+  assert.equal(
+    localImagePath('assets/diagram.svg', '/repo/app'),
+    '/repo/app/assets/diagram.svg',
+  );
+  assert.equal(
+    localImagePath('file:///C:/Users/dev/out.jpg', '/repo'),
+    'C:/Users/dev/out.jpg',
+  );
+  assert.equal(localImagePath('file:///repo/src/Markdown.svelte', '/repo'), null);
+  assert.equal(localImagePath('https://example.com/pic.png', '/repo'), null);
+  assert.equal(localImagePath('data:image/png;base64,abc', '/repo'), null);
 });

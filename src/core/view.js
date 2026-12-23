@@ -553,29 +553,110 @@ function renderWrappedLines(win, buf, opts) {
 // Each window keeps its <img> elements per src, so re-rendering a line moves the same
 // (already loaded) element instead of reloading it, which would flicker and jump.
 
-const imageCaches = new WeakMap(); // window -> Map(src -> HTMLImageElement)
+const imageCaches = new WeakMap(); // window -> Map(key -> wrapper element)
+const imageWidths = new Map(); // src -> resized width in px
 const IMAGE_CACHE_MAX = 64;
+
+function applyImageWidth(wrap, img, width) {
+  if (width) {
+    wrap.classList.add('is-resized');
+    img.style.width = `${width}px`;
+    img.style.maxWidth = '100%';
+    img.style.maxHeight = 'none';
+    img.style.height = 'auto';
+  } else {
+    wrap.classList.remove('is-resized');
+    img.style.width = '';
+    img.style.maxWidth = '';
+    img.style.maxHeight = '';
+    img.style.height = '';
+  }
+}
 
 function imageElement(win, { src, alt }, key) {
   let imageCache = imageCaches.get(win);
   if (!imageCache) imageCaches.set(win, (imageCache = new Map()));
-  let img = imageCache.get(key);
-  if (!img || img.dataset.src !== src) {
-    img = document.createElement('img');
+  let wrap = imageCache.get(key);
+  if (!wrap || wrap.dataset.src !== src) {
+    wrap = document.createElement('span');
+    wrap.className = 'line-image-wrap';
+    wrap.dataset.src = src;
+
+    const img = document.createElement('img');
     img.decoding = 'async';
     img.alt = alt ?? '';
+    img.draggable = false;
     // Its height is unknown until it loads; redisplay then so the cursor lands right.
     img.addEventListener('load', () => scheduleRedisplay(), { once: true });
-    img.addEventListener('error', () => img.classList.add('broken'), { once: true });
-    img.dataset.src = src;
+    img.addEventListener('error', () => {
+      img.classList.add('broken');
+      wrap.classList.add('broken');
+    }, { once: true });
     img.src = src;
-    imageCache.set(key, img);
+
+    const handle = document.createElement('span');
+    handle.className = 'line-image-resize';
+    handle.title = 'Drag to resize (double-click to reset)';
+    let drag = null;
+    handle.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = img.getBoundingClientRect();
+      const containerW = wrap.parentElement?.clientWidth || rect.width;
+      const ratio = rect.height > 0 ? rect.width / rect.height : 1;
+      drag = {
+        sx: e.clientX,
+        sy: e.clientY,
+        sw: rect.width,
+        sh: rect.height,
+        ratio,
+        maxW: Math.max(48, containerW),
+      };
+      wrap.classList.add('is-resizing');
+      handle.setPointerCapture?.(e.pointerId);
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const dx = e.clientX - drag.sx;
+      const dy = (e.clientY - drag.sy) * drag.ratio;
+      const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+      const nextW = Math.round(Math.max(48, Math.min(drag.maxW, drag.sw + delta)));
+      imageWidths.set(src, nextW);
+      applyImageWidth(wrap, img, nextW);
+    });
+    const endDrag = (e) => {
+      if (!drag) return;
+      e.preventDefault();
+      e.stopPropagation();
+      drag = null;
+      wrap.classList.remove('is-resizing');
+      scheduleRedisplay();
+    };
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+    handle.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      imageWidths.delete(src);
+      applyImageWidth(wrap, img, null);
+      scheduleRedisplay();
+    });
+
+    if (imageWidths.has(src)) applyImageWidth(wrap, img, imageWidths.get(src));
+    wrap.append(img, handle);
+    imageCache.set(key, wrap);
     if (imageCache.size > IMAGE_CACHE_MAX) imageCache.delete(imageCache.keys().next().value);
   } else {
     imageCache.delete(key); // most recently used goes last
-    imageCache.set(key, img);
+    imageCache.set(key, wrap);
+    const img = wrap.querySelector('img');
+    if (img) applyImageWidth(wrap, img, imageWidths.get(src) ?? null);
   }
-  return img;
+  return wrap;
 }
 
 function imageBlock(win, images, gutterPx, line) {
