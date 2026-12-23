@@ -421,20 +421,27 @@ body.helm-active #echo { display: none; }
 
 #helm {
   flex: none;
-  height: 40vh;
+  max-height: var(--helm-max-height, 40vh);
   display: flex;
   flex-direction: column;
   background: var(--bg-alt);
   border-top: 1px solid var(--bg-hl);
 }
+#helm.fixed-height { height: var(--helm-max-height, 40vh); }
 #helm[hidden] { display: none; }
+#helm.prompt-only { border-top-color: transparent; background: var(--bg); }
+#helm.prompt-only .helm-results,
+#helm.prompt-only .helm-status { display: none; }
+#helm.prompt-only .helm-prompt { height: calc(var(--font-size) * var(--line-height) + 4px); }
 
 .helm-results {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
   position: relative;
 }
+#helm.fixed-height .helm-results { flex: 1 1 0; }
+.helm-status { flex: none; }
 .helm-results::-webkit-scrollbar { width: 8px; }
 .helm-results::-webkit-scrollbar-thumb { background: var(--bg-hl); border-radius: 4px; }
 .helm-spacer { width: 1px; }
@@ -464,6 +471,7 @@ body.helm-active #echo { display: none; }
 .helm-flash { color: var(--error); }
 
 .helm-prompt {
+  flex: none;
   display: flex;
   align-items: center;
   padding: 2px 8px;

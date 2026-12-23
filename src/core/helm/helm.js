@@ -42,6 +42,8 @@ defvar('helm-candidate-number-limit', 5000, { doc: 'Maximum candidates shown per
 defvar('helm-input-idle-delay', 120, { doc: 'Milliseconds to wait after typing before re-running volatile sources.' });
 defvar('helm-follow-delay', 60, { doc: 'Milliseconds to wait after moving before follow mode previews.' });
 defvar('helm-history-max', 200, { doc: 'Maximum entries kept per helm history list.' });
+defvar('helm-dynamic-height', true, { doc: 'Size the helm results pane to fit its candidates (up to helm-max-height) instead of a fixed height.' });
+defvar('helm-max-height', '40vh', { doc: 'Maximum height of the helm popup (CSS length, e.g. "40vh" or "320px").' });
 
 let view = null;
 let session = null;
@@ -148,8 +150,14 @@ class Session {
 
   start() {
     pushContext(this.ctx);
+    const hasSources = this.sources.length > 0;
+    const dynamic = !!getVarOr('helm-dynamic-height', true);
+    view.root.style.setProperty('--helm-max-height', String(getVarOr('helm-max-height', '40vh')));
+    view.root.classList.toggle('prompt-only', !hasSources);
+    view.root.classList.toggle('fixed-height', hasSources && !dynamic);
     view.input.value = this.query;
     view.promptText.textContent = this.prompt;
+    view.spacer.style.height = '0px';
     view.root.hidden = false;
     document.body.classList.add('helm-active');
     view.results.scrollTop = 0;
@@ -472,7 +480,9 @@ class Session {
     }
     popContext(this.ctx);
     view.root.hidden = true;
+    view.root.classList.remove('prompt-only', 'fixed-height');
     document.body.classList.remove('helm-active');
+    view.spacer.style.height = '0px';
     view.rows.replaceChildren();
     session = null;
     if (this.prevFocus && document.contains(this.prevFocus)) this.prevFocus.focus();
@@ -510,8 +520,15 @@ class Session {
 
   render(full = false, scrollToSelection = true) {
     if (this.done) return;
-    if (scrollToSelection) this.ensureVisible();
-    renderRows(this);
+    if (this.sources.length || this.actionMode) {
+      // Update spacer height before measuring clientHeight in ensureVisible/renderRows.
+      view.spacer.style.height = `${Math.ceil(this.rows.length * rowHeight())}px`;
+      if (scrollToSelection) this.ensureVisible();
+      renderRows(this);
+    } else {
+      view.spacer.style.height = '0px';
+      view.rows.replaceChildren();
+    }
     this.renderStatus();
   }
 
@@ -552,8 +569,10 @@ function rowHeight() {
     probe.className = 'helm-row helm-cand';
     probe.textContent = 'M';
     view.rows.appendChild(probe);
-    cachedRowHeight = probe.getBoundingClientRect().height || 20;
+    const h = probe.getBoundingClientRect().height;
     probe.remove();
+    if (h) cachedRowHeight = h;
+    return h || 20;
   }
   return cachedRowHeight;
 }
@@ -587,7 +606,7 @@ function highlighted(label, positions) {
 function renderRows(s) {
   const h = rowHeight();
   const r = view.results;
-  view.spacer.style.height = `${s.rows.length * h}px`;
+  view.spacer.style.height = `${Math.ceil(s.rows.length * h)}px`;
   const start = Math.max(0, Math.floor(r.scrollTop / h) - 4);
   const end = Math.min(s.rows.length, Math.ceil((r.scrollTop + r.clientHeight) / h) + 4);
   view.rows.style.transform = `translateY(${start * h}px)`;
