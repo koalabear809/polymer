@@ -33,6 +33,7 @@ import { highlightSnippet, snippetGeneration } from '../syntax/treesit.js';
 import { renderMarkdown } from './markdown.js';
 import { buildAppEmbed, openAgentAppStandalone, disposeAllAgentApps } from './apps.js';
 import { extractPlanApproval, buildPlanEmbed, openPlanBuffer, openMarkdownBuffer, syncPoppedMarkdown } from './plan-view.js';
+import { buildDiffEmbed } from './diff-view.js';
 import { buildDrawEmbed, disposeAllAgentDiagrams } from './draw-embed.js';
 import { imageMimeType } from '../commands/image.js';
 import { toBase64 } from '../core/clipboard.js';
@@ -70,6 +71,9 @@ defvar('agent-render-markdown', true, { doc: 'Show the agent\'s Markdown formatt
 defvar('agent-inline-images', true, { doc: 'Render inline previews below local image links (e.g. [shot.png](file:///path/shot.png)) in assistant responses, in addition to ![alt](src).' });
 defvar('agent-table-style', 'ui', {
   doc: 'How Markdown tables are rendered in agent buffers: "ui" (default; styled HTML grid cells that work nicely with proportional fonts and wrap natively) or "box" (classic monospace box-drawing characters).',
+});
+defvar('agent-diff-style', 'side-by-side', {
+  doc: 'How diffs are rendered in expanded edit tool calls: "side-by-side" (default; two-column inline card) or "unified" (stacked -/+ lines). Falls back to "unified" when agent-wrap-column is enabled.',
 });
 defvar('agent-font', null, {
   doc: [
@@ -617,7 +621,7 @@ const TOOL_LABEL = { execute: 'Command', search: 'Search', read: 'Read', edit: '
  * command, the command itself and then its output; for any tool, its text (without the
  * Markdown fence agents wrap it in), diffs and terminal output.
  */
-function toolBody(a, item) {
+function toolBody(a, item, { skipDiffs = false } = {}) {
   const rows = [];
   const add = (text, face) => { for (const l of text.replace(/\s+$/, '').split('\n')) rows.push({ text: l, face }); };
   if (isCommand(item)) {
@@ -631,6 +635,7 @@ function toolBody(a, item) {
       const text = unfence(blockText(c.content));
       if (text.trim()) add(text, 'agent-output');
     } else if (c.type === 'diff') {
+      if (skipDiffs) continue;
       if (c.path) rows.push({ text: abbreviateFileName(c.path), face: 'agent-dim' });
       for (const l of diffLines(c.oldText, c.newText)) rows.push({ text: l, face: l[0] === '+' ? 'git-diff-add' : l[0] === '-' ? 'git-diff-del' : 'agent-dim' });
     } else if (c.type === 'terminal') {
@@ -756,7 +761,10 @@ function render(b) {
       //   │ total 8 ...
       const icon = STATUS_ICON[item.status] ?? '•';
       const label = TOOL_LABEL[item.kind] ?? 'Tool';
-      const body = toolBody(a, item);
+      const useSideBySide = !wrapAt && getVarOr('agent-diff-style', 'side-by-side', b) !== 'unified';
+      const diffBlocks = useSideBySide ? (item.content ?? []).filter((c) => c.type === 'diff') : [];
+      const body = toolBody(a, item, { skipDiffs: diffBlocks.length > 0 });
+      const hasBody = body.length > 0 || diffBlocks.length > 0;
       const collapsed = isCollapsed(b, item);
       let summary;
       if (isCommand(item)) {
@@ -770,11 +778,20 @@ function render(b) {
         if (file && !summary.includes(file)) summary += `  ${abbreviateFileName(loc.path)}${loc.line ? `:${loc.line}` : ''}`;
       }
       if (summary.length > 100) summary = `${summary.slice(0, 99)}…`;
-      const head = `${body.length ? (collapsed ? '▸' : '▾') : ' '} ${label.padEnd(7)}  `;
+      const head = `${hasBody ? (collapsed ? '▸' : '▾') : ' '} ${label.padEnd(7)}  `;
       const line = `${head}${icon}${summary ? ` ${summary}` : ''}`;
+      const embeds = !collapsed && diffBlocks.length
+        ? diffBlocks.map((c, idx) => buildDiffEmbed(c, {
+          key: `diff:${item.id ?? a.items.indexOf(item)}:${idx}`,
+          maxLines: maxOut,
+          onOpenFile: (p) => openAgentLink(b, p),
+          onToggleStyle: () => call('agent-toggle-diff-style'),
+        }))
+        : [];
       push(line, {
         item,
         lineFace: 'agent-tool-line',
+        ...(embeds.length ? { embeds } : {}),
         decos: [
           { from: 0, to: 1, face: 'agent-fold' },
           { from: 2, to: 2 + label.length, face: 'agent-tool' },
@@ -1098,6 +1115,11 @@ addVariableWatcher('agent-font', (_name, value) => {
   redrawAllAgents();
 });
 addVariableWatcher('agent-table-style', () => {
+  for (const x of bufferList({ all: true })) {
+    if (x.agent && !x.agent.dead) scheduleRedraw(x);
+  }
+});
+addVariableWatcher('agent-diff-style', () => {
   for (const x of bufferList({ all: true })) {
     if (x.agent && !x.agent.dead) scheduleRedraw(x);
   }
@@ -2908,6 +2930,13 @@ defcommand('agent-toggle-table-style', { doc: 'Toggle Markdown table rendering i
   const next = cur === 'ui' ? 'box' : 'ui';
   setq('agent-table-style', next, null);
   message('Agent table style: %s', next === 'ui' ? 'UI grid' : 'ASCII box');
+});
+
+defcommand('agent-toggle-diff-style', { doc: 'Toggle diff rendering in expanded edit tool calls between side-by-side ("side-by-side") and unified ("unified").' }, () => {
+  const cur = getVarOr('agent-diff-style', 'side-by-side', null);
+  const next = cur === 'side-by-side' ? 'unified' : 'side-by-side';
+  setq('agent-diff-style', next, null);
+  message('Agent diff style: %s', next === 'side-by-side' ? 'side-by-side' : 'unified');
 });
 
 // ---------------------------------------------------------------------------
