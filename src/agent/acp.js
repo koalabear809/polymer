@@ -70,7 +70,8 @@ export class AcpClient {
       protocolVersion: PROTOCOL_VERSION,
       // Form elicitations: questions for the user (Claude Code's AskUserQuestion), shown as
       // a form above the agent's prompt. URL elicitations aren't supported.
-      clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true, elicitation: { form: {} } },
+      // auth.terminal: agents may offer a `type: 'terminal'` auth method (e.g. `agy acp --login`).
+      clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true, auth: { terminal: true }, elicitation: { form: {} } },
       clientInfo: { name: 'polymer', title: 'Polymer', version: info.version ?? 'dev' },
     });
     this.agentCapabilities = res?.agentCapabilities ?? {};

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../vim/test-dom.js';
-import { polymerMcpTool, parseAgentLink, permissionFormParams, localImagePath } from './agent.js';
+import { polymerMcpTool, parseAgentLink, permissionFormParams, localImagePath, terminalAuthLaunch } from './agent.js';
 import { createForm, formContent } from './form.js';
 import { extractPlanApproval, openMarkdownBuffer, openPlanBuffer, syncPoppedMarkdown } from './plan-view.js';
 import { initWindows } from '../core/window.js';
@@ -236,4 +236,25 @@ test('localImagePath resolves local image links and skips non-images, remote URL
   assert.equal(localImagePath('file:///repo/src/Markdown.svelte', '/repo'), null);
   assert.equal(localImagePath('https://example.com/pic.png', '/repo'), null);
   assert.equal(localImagePath('data:image/png;base64,abc', '/repo'), null);
+});
+
+test('terminalAuthLaunch appends method args and merges env maps or name/value arrays', () => {
+  assert.deepEqual(
+    terminalAuthLaunch({ command: 'agy', args: ['acp'] }, { id: 'terminal-login', type: 'terminal', args: ['--login'] }),
+    { command: 'agy', args: ['acp', '--login'], env: undefined },
+  );
+  assert.deepEqual(
+    terminalAuthLaunch(
+      { command: 'agent', args: ['--stdio'], env: { FOO: '1', KEEP: 'yes' } },
+      { type: 'terminal', args: ['login'], env: [{ name: 'FOO', value: '2' }, { name: 'BAR', value: '3' }] },
+    ),
+    { command: 'agent', args: ['--stdio', 'login'], env: { FOO: '2', KEEP: 'yes', BAR: '3' } },
+  );
+  assert.deepEqual(
+    terminalAuthLaunch(
+      { command: 'agent', env: { A: '1' } },
+      { type: 'terminal', env: { B: '2' } },
+    ),
+    { command: 'agent', args: [], env: { A: '1', B: '2' } },
+  );
 });

@@ -9,7 +9,7 @@
 // Built in: claude-code and antigravity (agy acp); start one with (openAgent({ name: 'antigravity' })).
 
 import {
-  defcommand, defvar, getVarOr, setq, setLocal, addHook, addVariableWatcher, runHooks, call,
+  defcommand, defvar, getVarOr, setq, setLocal, addHook, removeHook, addVariableWatcher, runHooks, call,
 } from '../core/registry.js';
 import { defineMajorMode, setMajorMode, addEmulationKeymaps } from '../core/modes.js';
 import {
@@ -1829,7 +1829,7 @@ async function newSession(b) {
     if (e.code === -32000 || /auth/i.test(e.message)) {
       a.status = 'needs login';
       const methods = a.client.authMethods.map((m) => `${m.name ?? m.id}${m.description ? ` (${m.description})` : ''}`).join('; ');
-      a.items.push({ type: 'error', text: `Authentication required. ${methods ? `Methods: ${methods}. ` : ''}Run M-x agent-authenticate, or log in from a terminal (for Claude Code: run "claude" and use /login), then M-x agent-restart.` });
+      a.items.push({ type: 'error', text: `Authentication required. ${methods ? `Methods: ${methods}. ` : ''}Run M-x agent-authenticate, or log in from a terminal (for Antigravity: run "agy acp --login"; for Claude Code: run "claude" and use /login), then M-x agent-restart.` });
     } else {
       throw e;
     }
@@ -2626,8 +2626,20 @@ defcommand('agent-new-session', { doc: 'Start a fresh conversation in this buffe
   await newSession(b);
 });
 
-defcommand('agent-restart', { doc: 'Restart the agent process and start a new session.' }, async () => {
-  const b = requireAgent();
+export function terminalAuthLaunch(def = {}, method = {}) {
+  const args = [...(def.args ?? []), ...(method.args ?? [])];
+  const env = { ...(def.env ?? {}) };
+  if (Array.isArray(method.env)) {
+    for (const entry of method.env) {
+      if (entry?.name !== undefined) env[entry.name] = entry.value;
+    }
+  } else if (method.env && typeof method.env === 'object') {
+    Object.assign(env, method.env);
+  }
+  return { command: def.command, args, env: Object.keys(env).length ? env : undefined };
+}
+
+async function restartAgent(b) {
   await b.agent.client?.kill();
   b.agent.dead = false;
   b.agent.busy = false;
@@ -2638,6 +2650,44 @@ defcommand('agent-restart', { doc: 'Restart the agent process and start a new se
     if (why) b.agent.items.push({ type: 'info', text: `The agent said:\n${why}` });
     scheduleRedraw(b);
   });
+}
+
+async function authenticateInTerminal(b, method) {
+  const { openTerminal } = await import('../terminal/term.js');
+  const launch = terminalAuthLaunch(b.agent.def, method);
+  const termBuf = await openTerminal({
+    name: `*${b.agent.label} login*`,
+    command: launch.command,
+    args: launch.args,
+    cwd: b.agent.cwd,
+    env: launch.env,
+    otherWindow: true,
+  });
+  const cleanup = () => {
+    removeHook('term-exit-hook', onExit);
+    removeHook('kill-buffer-hook', onKill);
+  };
+  const onExit = (buf, code) => {
+    if (buf !== termBuf) return;
+    cleanup();
+    if (code === 0 && b.live) {
+      message('Authenticated; restarting %s…', b.agent.label);
+      restartAgent(b);
+    } else if (code !== 0) {
+      message('Authentication terminal exited with code %s', code ?? 'signal');
+    }
+  };
+  const onKill = (buf) => {
+    if (buf === termBuf) cleanup();
+  };
+  addHook('term-exit-hook', onExit);
+  addHook('kill-buffer-hook', onKill);
+  message('Complete login in %s; %s will restart when it exits.', termBuf.name, b.agent.label);
+}
+
+defcommand('agent-restart', { doc: 'Restart the agent process and start a new session.' }, async () => {
+  const b = requireAgent();
+  await restartAgent(b);
 });
 
 defcommand('agent-authenticate', { doc: 'Choose an authentication method offered by the agent.' }, async () => {
@@ -2645,6 +2695,11 @@ defcommand('agent-authenticate', { doc: 'Choose an authentication method offered
   const methods = b.agent.client?.authMethods ?? [];
   if (!methods.length) throw userError('The agent offers no authentication methods');
   const id = await completingRead('Authenticate with: ', methods.map((m) => ({ label: m.name ?? m.id, value: m.id, annotation: m.description ?? '' })));
+  const method = methods.find((m) => m.id === id);
+  if (method?.type === 'terminal') {
+    await authenticateInTerminal(b, method);
+    return;
+  }
   await b.agent.client.authenticate(id);
   message('Authenticated; starting a session…');
   await newSession(b);
