@@ -212,7 +212,9 @@ function extractConversationId(item) {
   return m ? m[1] : null;
 }
 
-function detectToolSubagent(item, agent) {
+const NON_SUBAGENT_KINDS = new Set(['execute', 'read', 'edit', 'search', 'delete', 'move', 'fetch']);
+
+function detectToolSubagent(item, agent, { inCurrentTurn = false } = {}) {
   const detectors = getVarOr('agent-sidebar-subagent-detectors', [], null);
   for (const fn of detectors) {
     if (typeof fn !== 'function') continue;
@@ -226,35 +228,50 @@ function detectToolSubagent(item, agent) {
   const title = String(item.title ?? '');
   const raw = item.rawInput && typeof item.rawInput === 'object' ? item.rawInput : {};
   const meta = item._meta && typeof item._meta === 'object' ? item._meta : {};
+  const canMatchByTitle = !NON_SUBAGENT_KINDS.has(item.kind);
 
   // 1. Antigravity: invoke_subagent / start_subagent / run_workflow
   const isAgySubagent = /^(invoke_subagent|start_subagent|run_workflow)$/i.test(name)
-    || /\b(invoke_subagent|start_subagent|run_workflow)\b/i.test(title)
-    || (raw.Role && raw.TypeName);
+    || (canMatchByTitle && (
+      /^(?:Run\s+)?(invoke_subagent|start_subagent|run_workflow)\b/i.test(title)
+      || Boolean(raw.Role && raw.TypeName)
+    ));
   if (isAgySubagent) {
-    const isWorkflow = /run_workflow/i.test(name) || /run_workflow/i.test(title);
+    const isWorkflow = /run_workflow/i.test(name) || /^(?:Run\s+)?run_workflow\b/i.test(title);
+    const isAsyncLaunch = !isWorkflow && (
+      /^(invoke_subagent|start_subagent)$/i.test(name)
+      || /^(?:Run\s+)?(invoke_subagent|start_subagent)\b/i.test(title)
+      || Boolean(raw.Role && raw.TypeName)
+    );
     const role = raw.Role || raw.TypeName || (isWorkflow ? 'Workflow' : null) || title || 'Subagent';
     const type = raw.TypeName || (isWorkflow ? 'workflow' : 'subagent');
     const model = raw.Model && raw.Model !== 'inherit' ? String(raw.Model) : null;
     const summary = String(raw.Description || raw.Prompt || title || '').split('\n')[0];
+    const rawStatus = normalizeStatus(item.status);
+    // Antigravity's invoke_subagent/start_subagent returns immediately once launched,
+    // reporting the tool call as "completed" while the background subagent keeps running.
+    const stillRunning = isAsyncLaunch && rawStatus === 'completed' && inCurrentTurn;
+    const status = stillRunning ? 'in_progress' : rawStatus;
     return {
       id: item.id,
       conversationId: extractConversationId(item),
       role: String(role),
       type: String(type),
       model,
-      status: normalizeStatus(item.status),
+      status,
       summary,
       startedAt: item.startedAt ?? null,
-      endedAt: item.endedAt ?? null,
+      endedAt: stillRunning ? null : (item.endedAt ?? null),
       item,
     };
   }
 
   // 2. Claude Code: Agent / Task / SubagentHandback
   const isClaudeSubagent = /^(Agent|Task|SubagentHandback)$/i.test(name)
-    || /^(Agent|Task|SubagentHandback)\b/.test(title)
-    || Boolean(raw.subagent_type);
+    || (canMatchByTitle && (
+      /^(Agent|Task|SubagentHandback)\b/.test(title)
+      || Boolean(raw.subagent_type)
+    ));
   if (isClaudeSubagent) {
     const role = raw.name || raw.description || raw.subagent_type || title || 'Subagent';
     const type = raw.subagent_type || 'agent';
@@ -350,12 +367,18 @@ export function extractSubagents(a) {
   const byConvId = new Map();
   const childActivity = new Map(); // parentToolCallId -> latest title
 
-  for (const item of a.items ?? []) {
+  const items = a.items ?? [];
+  const lastUserIdx = items.findLastIndex((i) => i?.type === 'user');
+  const turnStart = typeof a.turn?.start === 'number' ? a.turn.start : (lastUserIdx + 1);
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const item = items[idx];
     if (item.type !== 'tool') continue;
     const parentId = item.parentToolCallId ?? item._meta?.parentToolCallId ?? item._meta?.subagentId;
     if (parentId && item.title) childActivity.set(String(parentId), String(item.title).split('\n')[0]);
 
-    const sub = detectToolSubagent(item, a);
+    const inCurrentTurn = Boolean(a.busy) && idx >= turnStart;
+    const sub = detectToolSubagent(item, a, { inCurrentTurn });
     if (sub) {
       byId.set(sub.id, sub);
       if (sub.conversationId) byConvId.set(sub.conversationId, sub);
@@ -365,7 +388,8 @@ export function extractSubagents(a) {
     // Track explicit subagent kills via manage_subagents.
     const name = toolNameOf(item);
     const title = String(item.title ?? '');
-    if ((/^manage_subagents$/i.test(name) || /\bmanage_subagents\b/i.test(title)) && item.status === 'completed') {
+    const canKillByTitle = !NON_SUBAGENT_KINDS.has(item.kind);
+    if ((/^manage_subagents$/i.test(name) || (canKillByTitle && /^(?:Run\s+)?manage_subagents\b/i.test(title))) && item.status === 'completed') {
       const action = item.rawInput?.Action;
       if (action === 'kill_all') {
         for (const s of byId.values()) {

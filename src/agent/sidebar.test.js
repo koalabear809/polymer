@@ -328,6 +328,73 @@ test('subagents section shows active subagents only by default', () => {
   }
 });
 
+test('extractSubagents keeps async Antigravity invoke_subagent active during the current turn and ignores shell commands', () => {
+  const b = makeFakeAgentBuffer('AgyAsyncSubs', {
+    busy: true,
+    turn: { start: 2, startedAt: 1000 },
+    items: [
+      { type: 'user', text: 'First turn' },
+      {
+        type: 'tool',
+        id: 'old-sub',
+        kind: 'other',
+        title: 'Run invoke_subagent',
+        status: 'completed',
+        startedAt: 100,
+        endedAt: 101,
+        rawInput: { TypeName: 'research', Role: 'Old Turn Subagent', Prompt: 'Earlier work' },
+      },
+      { type: 'user', text: 'Second turn' },
+      {
+        type: 'tool',
+        id: 'cur-sub',
+        kind: 'other',
+        title: 'Run invoke_subagent',
+        status: 'completed',
+        startedAt: 1000,
+        endedAt: 1001,
+        rawInput: { TypeName: 'self', Role: 'State Integrator', Prompt: 'Implement state' },
+      },
+      // Shell commands mentioning subagent tool names must not create or kill subagents.
+      {
+        type: 'tool',
+        id: 'grep-sub',
+        kind: 'execute',
+        title: 'grep invoke_subagent src/',
+        status: 'completed',
+        startedAt: 1100,
+        endedAt: 1105,
+        rawInput: { CommandLine: 'grep invoke_subagent src/' },
+      },
+      {
+        type: 'tool',
+        id: 'grep-kill',
+        kind: 'execute',
+        title: 'grep manage_subagents src/',
+        status: 'completed',
+        startedAt: 1200,
+        endedAt: 1205,
+        rawInput: { Action: 'kill_all', CommandLine: 'grep manage_subagents src/' },
+      },
+    ],
+  });
+
+  const subs = extractSubagents(b.agent);
+  assert.equal(subs.length, 2);
+  const cur = subs.find((s) => s.id === 'cur-sub');
+  const old = subs.find((s) => s.id === 'old-sub');
+  assert.equal(cur.status, 'in_progress');
+  assert.equal(cur.endedAt, null);
+  assert.equal(cur.role, 'State Integrator');
+  assert.equal(old.status, 'completed');
+
+  // Once the turn finishes (busy: false), async subagents are no longer marked active.
+  b.agent.busy = false;
+  b.agent.turn = null;
+  const afterTurn = extractSubagents(b.agent);
+  assert.equal(afterTurn.find((s) => s.id === 'cur-sub').status, 'completed');
+});
+
 test('empty state renders cleanly when perspective has no agent session', () => {
   const items = renderAgentSidebarItems(null, { cols: 40, persp: { name: 'empty-p', buffers: new Set() } });
   const texts = items.map((i) => (typeof i === 'string' ? i : i.text));
