@@ -1045,6 +1045,7 @@ function redraw(b) {
   if (!a || !b.live || !b.readOnlyBefore) return;
   const scrollAnchors = captureScrollAnchors(b);
   a.lastColumns = windowColumns(b);
+  a.lastLayoutKey = null;
   const { transcript, meta, headerLine } = render(b);
   document.documentElement.style.setProperty('--agent-gap', String(getVarOr('agent-blank-line-height', 1, b)));
   const inputStart = b.readOnlyBefore.pos;
@@ -1086,12 +1087,21 @@ function redraw(b) {
   runHooks('agent-redraw-hook', b);
 }
 
-/** While the agent is busy, redisplay the buffer every frame of the prompt's spinner. */
+/** While the agent is busy, update the spinner glyph in place (no full-buffer redisplay). */
 function updateSpinner(b) {
   const a = b.agent;
   if (a.busy && !a.spinnerTimer) {
     a.spinnerTimer = setInterval(() => {
-      if (b.agent === a && a.busy && b.live) { b.touch(); return; }
+      if (b.agent === a && a.busy && b.live) {
+        const frame = SPINNER[Math.floor(performance.now() / SPINNER_MS) % SPINNER.length];
+        const inputLine = b.readOnlyBefore?.buffer ? b.lineAt(b.readOnlyBefore.pos) : -1;
+        for (const win of windowList()) {
+          if (win.buffer !== b) continue;
+          const sp = win.lineEls?.get(inputLine)?.querySelector?.('.agent-spinner');
+          if (sp && sp.textContent !== frame) sp.textContent = frame;
+        }
+        return;
+      }
       clearInterval(a.spinnerTimer);
       a.spinnerTimer = null;
       if (b.live) b.touch(); // back to the plain prompt
@@ -1135,11 +1145,18 @@ if (typeof document !== 'undefined' && document.fonts?.ready) {
 addHook('window-configuration-change-hook', redrawAllAgents);
 addHook('text-scale-mode-hook', redrawAllAgents); // zooming changes the columns that fit
 addHook('post-redisplay-hook', function agentRefitColumns() {
-  for (const b of bufferList({ all: true })) {
-    const a = b.agent;
+  let seen = null;
+  for (const win of windowList()) {
+    const b = win.buffer;
+    const a = b?.agent;
     if (!a || a.dead || a.redrawPending) continue;
-    const win = windowList().find((w) => w.buffer === b && w.bodyEl?.clientWidth);
-    if (!win) continue;
+    const viewW = win.geom?.viewW;
+    if (!viewW) continue;
+    if (seen?.has(b)) continue;
+    (seen ??= new Set()).add(b);
+    const layoutKey = `${viewW}|${textScale(b)}|${gutterPixels(b)}|${fillColumnLimit(b)}`;
+    if (a.lastLayoutKey === layoutKey) continue;
+    a.lastLayoutKey = layoutKey;
     if (windowColumns(b) !== a.lastColumns) scheduleRedraw(b);
   }
 });

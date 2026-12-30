@@ -211,44 +211,49 @@ function lineDecorations(buf, line, start, text) {
   let sign = null;      // { text, face, priority }: shown in the sign column
   const graphics = [];  // { svg, at }: drawings over the line's text (see renderLineText)
   let tableRow = null;  // { cols, gridTemplate, maxWidth }: structured table row rendered as CSS grid
-  for (const ov of overlaysIn(buf, start, end)) {
-    const p = ov.props;
-    if (p.lineFace) lineFaces.push(p.lineFace);
-    if (p.face && ov.end > start && ov.start < end + 1) {
-      const from = Math.max(0, ov.start - start);
-      const to = Math.min(text.length, ov.end - start);
-      if (to > from) decos.push({ from, to, face: p.face, priority: p.priority ?? 0 });
-    }
-    if (p.beforeString && ov.start >= start && ov.start <= end) {
-      virtual.push({ at: ov.start - start, text: p.beforeString, face: p.beforeFace ?? '', before: true, priority: p.priority ?? 0 });
-    }
-    if (p.afterString && ov.end >= start && ov.end <= end) {
-      virtual.push({ at: ov.end - start, text: p.afterString, face: p.afterFace ?? '', before: false, priority: p.priority ?? 0 });
+  if (buf.overlays.size) {
+    for (const ov of overlaysIn(buf, start, end)) {
+      const p = ov.props;
+      if (p.lineFace) lineFaces.push(p.lineFace);
+      if (p.face && ov.end > start && ov.start < end + 1) {
+        const from = Math.max(0, ov.start - start);
+        const to = Math.min(text.length, ov.end - start);
+        if (to > from) decos.push({ from, to, face: p.face, priority: p.priority ?? 0 });
+      }
+      if (p.beforeString && ov.start >= start && ov.start <= end) {
+        virtual.push({ at: ov.start - start, text: p.beforeString, face: p.beforeFace ?? '', before: true, priority: p.priority ?? 0 });
+      }
+      if (p.afterString && ov.end >= start && ov.end <= end) {
+        virtual.push({ at: ov.end - start, text: p.afterString, face: p.afterFace ?? '', before: false, priority: p.priority ?? 0 });
+      }
     }
   }
-  for (const d of [...buf.decorators, ...globalDecorators]) {
-    try {
-      for (const x of d(buf, line, start, text) ?? []) {
-        // { lineFace } styles the whole line (full width), like an overlay's lineFace.
-        if (x.sign !== undefined || x.lineFace) {
-          // { sign: '●', signFace, priority }: a mark in the gutter's sign column (the one
-          // with the highest priority wins). It can come with a lineFace.
-          if (x.sign !== undefined && (!sign || (x.priority ?? 0) >= sign.priority)) sign = { text: String(x.sign), face: x.signFace ?? '', priority: x.priority ?? 0 };
-          if (x.lineFace) lineFaces.push(x.lineFace);
-        } else if (x.image) images.push(x.image);
-        else if (x.embed) embeds.push(x.embed);
-        // { tableRow: { cols, gridTemplate, maxWidth } }: render this line's cells as a CSS grid row.
-        else if (x.tableRow) tableRow = x.tableRow;
-        // { svg: '<svg ...>', at }: a drawing laid over the text from column `at` (default 0),
-        // e.g. a commit graph over blank columns. It takes no space and can't hold the cursor.
-        else if (x.svg !== undefined) graphics.push({ svg: x.svg, at: x.at ?? 0 });
-        // { before: 'text', at, face }: display-only text before column `at` (default 0).
-        else if (x.before !== undefined) virtual.push({ at: x.at ?? 0, text: x.before, face: x.face ?? '', before: true, priority: x.priority ?? 0 });
-        else decos.push({ priority: 0, ...x });
-      }
-    } catch (e) {
-      console.error('decorator failed:', e);
+  const applyDecos = (items) => {
+    if (!items) return;
+    for (const x of items) {
+      // { lineFace } styles the whole line (full width), like an overlay's lineFace.
+      if (x.sign !== undefined || x.lineFace) {
+        // { sign: '●', signFace, priority }: a mark in the gutter's sign column (the one
+        // with the highest priority wins). It can come with a lineFace.
+        if (x.sign !== undefined && (!sign || (x.priority ?? 0) >= sign.priority)) sign = { text: String(x.sign), face: x.signFace ?? '', priority: x.priority ?? 0 };
+        if (x.lineFace) lineFaces.push(x.lineFace);
+      } else if (x.image) images.push(x.image);
+      else if (x.embed) embeds.push(x.embed);
+      // { tableRow: { cols, gridTemplate, maxWidth } }: render this line's cells as a CSS grid row.
+      else if (x.tableRow) tableRow = x.tableRow;
+      // { svg: '<svg ...>', at }: a drawing laid over the text from column `at` (default 0),
+      // e.g. a commit graph over blank columns. It takes no space and can't hold the cursor.
+      else if (x.svg !== undefined) graphics.push({ svg: x.svg, at: x.at ?? 0 });
+      // { before: 'text', at, face }: display-only text before column `at` (default 0).
+      else if (x.before !== undefined) virtual.push({ at: x.at ?? 0, text: x.before, face: x.face ?? '', before: true, priority: x.priority ?? 0 });
+      else decos.push({ priority: 0, ...x });
     }
+  };
+  for (const d of buf.decorators) {
+    try { applyDecos(d(buf, line, start, text)); } catch (e) { console.error('decorator failed:', e); }
+  }
+  for (const d of globalDecorators) {
+    try { applyDecos(d(buf, line, start, text)); } catch (e) { console.error('decorator failed:', e); }
   }
   return { decos, virtual, lineFaces, images, embeds, graphics, sign, tableRow };
 }
@@ -360,9 +365,9 @@ function renderLineText(text, decos, virtual, graphics = [], tableRow = null) {
 }
 
 /** Everything a rendered line shows (text, decorations, gutter), without building it. */
-function lineData(buf, line, opts) {
+function lineData(buf, line, opts, start = buf.lineStart(line)) {
   const text = buf.lineText(line);
-  const { decos, virtual, lineFaces, images, embeds, graphics, sign, tableRow } = lineDecorations(buf, line, buf.lineStart(line), text);
+  const { decos, virtual, lineFaces, images, embeds, graphics, sign, tableRow } = lineDecorations(buf, line, start, text);
   return { line, text, decos, virtual, lineFaces, images, embeds, graphics, sign: opts.signChars ? sign : null, tableRow, ...lineChrome(line, opts) };
 }
 
@@ -383,11 +388,78 @@ function lineChrome(line, { numberChars, gutterPx, numbers, pointLine, hl }) {
  * (and moved to another line number). The line number and cursor-line highlight aren't
  * part of it: patchLine updates those in place, so moving the cursor rebuilds nothing.
  */
-const lineSignature = (d) => JSON.stringify([
-  d.text, d.decos, d.virtual, d.lineFaces, d.images.map((im) => im.src), d.embeds.map((em) => em.key), d.graphics, d.sign && [d.sign.text, d.sign.face],
-  d.tableRow ?? null,
-  d.images.length ? [d.line, d.gutterPx] : (d.embeds.length ? [d.gutterPx] : null), // embeds don't depend on line number
-]);
+const lineSignature = (d) => {
+  if (!d.decos.length && !d.virtual.length && !d.lineFaces.length && !d.images.length && !d.embeds.length && !d.graphics.length && !d.sign && !d.tableRow) {
+    return d.text;
+  }
+  return JSON.stringify([
+    d.text, d.decos, d.virtual, d.lineFaces,
+    d.images.length ? d.images.map((im) => im.src) : null,
+    d.embeds.length ? d.embeds.map((em) => em.key) : null,
+    d.graphics.length ? d.graphics : null,
+    d.sign && [d.sign.text, d.sign.face],
+    d.tableRow ?? null,
+    d.images.length ? [d.line, d.gutterPx] : (d.embeds.length ? [d.gutterPx] : null), // embeds don't depend on line number
+  ]);
+};
+
+const lineShellKey = (d) => (!d.lineFaces.length && !d.images.length && !d.embeds.length && !d.sign
+  ? ''
+  : JSON.stringify([
+    d.lineFaces,
+    d.images.length ? d.images.map((im) => im.src) : null,
+    d.embeds.length ? d.embeds.map((em) => em.key) : null,
+    d.sign && [d.sign.text, d.sign.face],
+    d.images.length ? [d.line, d.gutterPx] : (d.embeds.length ? [d.gutterPx] : null),
+  ]));
+
+/**
+ * Update an existing wrapped line element in place when its outer shell (line faces, sign,
+ * images, embeds) hasn't changed. Keeps the element connected so WebKit preserves its
+ * content-visibility layout state and avoids scheduling layOutNow() while typing.
+ */
+function updateWrappedLineInPlace(el, d) {
+  if (el.pmShell !== lineShellKey(d) || el.pmHasImages || el.pmHasEmbeds) return false;
+  const lt = el.lastChild;
+  if (!lt || !lt.classList?.contains('lt')) return false;
+  if (!d.decos.length && !d.graphics.length && !d.tableRow) {
+    if (!d.virtual.length) {
+      if (lt.childNodes.length === 1 && lt.firstChild.nodeType === 3) {
+        lt.firstChild.data = d.text;
+        patchLine(el, d);
+        return true;
+      }
+      if (!lt.childNodes.length && d.text) {
+        lt.textContent = d.text;
+        patchLine(el, d);
+        return true;
+      }
+    } else if (d.virtual.length >= 1 && d.virtual.every((v) => v.at === 0 && v.before)) {
+      if (lt.childNodes.length === d.virtual.length + 1 && lt.lastChild.nodeType === 3) {
+        let ok = true;
+        for (let i = 0; i < d.virtual.length; i++) {
+          const v = d.virtual[i];
+          const node = lt.childNodes[i];
+          const vClass = `virtual ${v.face}`.trim();
+          if (node?.dataset?.virtual !== '1' || node.className !== vClass) { ok = false; break; }
+        }
+        if (ok) {
+          for (let i = 0; i < d.virtual.length; i++) {
+            const node = lt.childNodes[i];
+            if (node.textContent !== d.virtual[i].text) node.textContent = d.virtual[i].text;
+          }
+          lt.lastChild.data = d.text;
+          patchLine(el, d);
+          return true;
+        }
+      }
+    }
+  }
+  const nextLt = renderLineText(d.text, d.decos, d.virtual, d.graphics, d.tableRow);
+  el.replaceChild(nextLt, lt);
+  patchLine(el, d);
+  return true;
+}
 
 /** Update the parts of a line element that follow the cursor: line number and highlight. */
 function patchLine(el, d) {
@@ -421,12 +493,15 @@ function buildLine(d, win, wrapped) {
   el.appendChild(renderLineText(d.text, d.decos, d.virtual, d.graphics, d.tableRow));
   if (wrapped && d.images.length) {
     el.classList.add('has-images');
+    el.pmHasImages = true;
     el.appendChild(imageBlock(win, d.images, d.gutterPx, d.line));
   }
   if (wrapped && d.embeds.length) {
     el.classList.add('has-embeds');
+    el.pmHasEmbeds = true;
     el.appendChild(embedBlock(win, d.embeds, d.gutterPx));
   }
+  el.pmShell = wrapped ? lineShellKey(d) : '';
   patchLine(el, d);
   return el;
 }
@@ -499,22 +574,137 @@ function layOutNow(els) {
 }
 
 /**
- * Soft-wrapped buffers have every line in the DOM (the browser lays them out, so their
- * heights are unknown). Rebuilding them all on each keystroke costs ~100ms in a long agent
- * conversation, so only the changed run of lines is replaced: lines that match the last
- * render at the start and at the end keep their elements.
+ * Combine buffer line edits since `sinceTextVersion` into a single splice
+ * `{ start, oldEnd, newEnd }` relative to the previous line array of length `prevLen`,
+ * or return null when the history doesn't cover the gap.
  */
-function renderWrappedLines(win, buf, opts) {
-  const n = buf.lineCount;
-  const data = new Array(n);
-  const sigs = new Array(n);
-  for (let i = 0; i < n; i++) {
-    data[i] = lineData(buf, i, opts);
-    sigs[i] = lineSignature(data[i]);
+export function coalesceLineEdits(edits, sinceTextVersion, prevLen, nextLen) {
+  if (!edits?.length) return null;
+  let s = -1;
+  let oe = -1;
+  let ne = -1;
+  let expected = sinceTextVersion + 1;
+  for (let i = 0; i < edits.length; i++) {
+    const e = edits[i];
+    if (e.textVersion < expected) continue;
+    if (e.textVersion !== expected) return null;
+    expected++;
+    if (s < 0) {
+      s = e.start;
+      oe = e.oldEnd;
+      ne = e.newEnd;
+    } else {
+      const nextS = Math.min(s, e.start);
+      const nextOe = e.oldEnd > ne ? oe + (e.oldEnd - ne) : oe;
+      const nextNe = e.newEnd + (ne > e.oldEnd ? ne - e.oldEnd : 0);
+      s = nextS;
+      oe = nextOe;
+      ne = nextNe;
+    }
   }
+  if (s < 0) return null;
+  if (s < 0 || oe < s || ne < s || oe >= prevLen || ne >= nextLen) return null;
+  if (prevLen + (ne - oe) !== nextLen) return null;
+  return { start: s, oldEnd: oe, newEnd: ne };
+}
+
+/**
+ * Soft-wrapped buffers have every line in the DOM (the browser lays them out, so their
+ * heights are unknown). On plain text edits (without non-text invalidations or tree-sitter),
+ * only the spliced lines are recomputed and patched in place; otherwise only the changed
+ * run of lines is replaced: lines that match the last render at the start and end keep
+ * their elements.
+ */
+function renderWrappedLines(win, buf, opts, baseKey) {
+  const n = buf.lineCount;
   const prev = win.wrappedRender;
   const reusable = prev && prev.buf === buf
     && prev.els.length === win.linesEl.children.length && (!prev.els.length || prev.els[0].parentNode === win.linesEl);
+
+  const canIncremental = reusable
+    && !buf.treesit
+    && prev.contentVersion === buf.contentVersion
+    && prev.baseKey === baseKey
+    && prev.textVersion < buf.textVersion;
+  if (canIncremental) {
+    const splice = coalesceLineEdits(buf.lineEdits, prev.textVersion, prev.els.length, n);
+    if (splice) {
+      const { start: s, oldEnd: oe, newEnd: ne } = splice;
+      const oldCount = oe - s + 1;
+      const newCount = ne - s + 1;
+      const fresh = [];
+      let lineStart = buf.lineStart(s);
+      for (let i = s; i <= ne; i++) {
+        const d = lineData(buf, i, opts, lineStart);
+        lineStart += d.text.length + 1;
+        const sig = lineSignature(d);
+        if (oldCount === 1 && newCount === 1) {
+          const existing = prev.els[s];
+          if (sig === prev.sigs[s]) {
+            patchLine(existing, d);
+          } else if (updateWrappedLineInPlace(existing, d)) {
+            prev.sigs[s] = sig;
+          } else {
+            const el = buildLine(d, win, true);
+            win.linesEl.replaceChild(el, existing);
+            prev.els[s] = el;
+            prev.sigs[s] = sig;
+            fresh.push(el);
+          }
+        } else {
+          const el = buildLine(d, win, true);
+          fresh.push({ el, sig });
+        }
+      }
+      if (!(oldCount === 1 && newCount === 1)) {
+        const anchor = prev.els[oe + 1] ?? null;
+        for (let i = s; i <= oe; i++) prev.els[i].remove();
+        const freshEls = fresh.map((x) => x.el);
+        const freshSigs = fresh.map((x) => x.sig);
+        if (freshEls.length) {
+          const frag = document.createDocumentFragment();
+          frag.append(...freshEls);
+          win.linesEl.insertBefore(frag, anchor);
+        }
+        prev.els.splice(s, oldCount, ...freshEls);
+        prev.sigs.splice(s, oldCount, ...freshSigs);
+        win.lineEls = new Map(prev.els.map((el, i) => [i, el]));
+        layOutNow(freshEls);
+      } else if (fresh.length) {
+        layOutNow(fresh);
+      }
+      // Patch chrome only on lines whose number or highlight may have shifted.
+      const prevPointLine = prev.pointLine;
+      const pointLine = opts.pointLine;
+      const lengthChanged = oldCount !== newCount;
+      const oldPtShifted = lengthChanged && prevPointLine > oe ? prevPointLine + (newCount - oldCount) : prevPointLine;
+      if (opts.numberChars && (lengthChanged || (opts.numbers === 'relative' && pointLine !== prevPointLine))) {
+        const from = opts.numbers === 'relative' ? 0 : s;
+        for (let i = from; i < n; i++) patchLine(prev.els[i], lineChrome(i, opts));
+        if (from > 0 && pointLine !== oldPtShifted) {
+          if (oldPtShifted >= 0 && oldPtShifted < from) patchLine(prev.els[oldPtShifted], lineChrome(oldPtShifted, opts));
+          if (pointLine >= 0 && pointLine < from) patchLine(prev.els[pointLine], lineChrome(pointLine, opts));
+        }
+      } else if (opts.hl && (pointLine !== prevPointLine || lengthChanged)) {
+        if (oldPtShifted >= 0 && oldPtShifted < n) patchLine(prev.els[oldPtShifted], lineChrome(oldPtShifted, opts));
+        if (pointLine >= 0 && pointLine < n) patchLine(prev.els[pointLine], lineChrome(pointLine, opts));
+      }
+      prev.textVersion = buf.textVersion;
+      prev.pointLine = pointLine;
+      if (pointLine !== prevPointLine && prev.els[pointLine]) layOutNow([prev.els[pointLine]]);
+      return;
+    }
+  }
+
+  const data = new Array(n);
+  const sigs = new Array(n);
+  let lineStart = 0;
+  for (let i = 0; i < n; i++) {
+    const d = lineData(buf, i, opts, lineStart);
+    lineStart += d.text.length + 1;
+    data[i] = d;
+    sigs[i] = lineSignature(d);
+  }
   let els;
   if (!reusable) {
     els = data.map((d) => buildLine(d, win, true));
@@ -527,21 +717,43 @@ function renderWrappedLines(win, buf, opts) {
     let tail = 0;
     while (tail < max - head && old[old.length - 1 - tail] === sigs[n - 1 - tail]) tail++;
     const fresh = [];
-    for (let i = head; i < n - tail; i++) fresh.push(buildLine(data[i], win, true));
-    const anchor = prev.els[prev.els.length - tail] ?? null; // first kept element after the change
-    for (const el of prev.els.slice(head, prev.els.length - tail)) el.remove();
-    if (fresh.length) {
-      const frag = document.createDocumentFragment();
-      frag.append(...fresh);
-      win.linesEl.insertBefore(frag, anchor);
+    const sameLen = old.length === n;
+    for (let i = head; i < n - tail; i++) {
+      if (sameLen && updateWrappedLineInPlace(prev.els[i], data[i])) {
+        fresh.push(null);
+      } else {
+        fresh.push(buildLine(data[i], win, true));
+      }
     }
-    els = [...prev.els.slice(0, head), ...fresh, ...prev.els.slice(prev.els.length - tail)];
+    if (sameLen) {
+      els = prev.els.slice();
+      const replaced = [];
+      for (let i = head; i < n - tail; i++) {
+        const el = fresh[i - head];
+        if (el !== null) {
+          win.linesEl.replaceChild(el, els[i]);
+          els[i] = el;
+          replaced.push(el);
+        }
+      }
+      if (replaced.length) layOutNow(replaced);
+    } else {
+      const anchor = prev.els[prev.els.length - tail] ?? null; // first kept element after the change
+      for (const el of prev.els.slice(head, prev.els.length - tail)) el.remove();
+      if (fresh.length) {
+        const frag = document.createDocumentFragment();
+        frag.append(...fresh);
+        win.linesEl.insertBefore(frag, anchor);
+      }
+      els = [...prev.els.slice(0, head), ...fresh, ...prev.els.slice(prev.els.length - tail)];
+      layOutNow(fresh);
+    }
     for (let i = 0; i < head; i++) patchLine(els[i], data[i]);
     for (let i = n - tail; i < n; i++) patchLine(els[i], data[i]);
-    layOutNow(fresh);
   }
-  if (els[opts.pointLine]) layOutNow([els[opts.pointLine]]);
-  win.wrappedRender = { buf, sigs, els };
+  const prevPointLine = prev?.buf === buf ? prev.pointLine : -1;
+  if (opts.pointLine !== prevPointLine && els[opts.pointLine]) layOutNow([els[opts.pointLine]]);
+  win.wrappedRender = { buf, sigs, els, contentVersion: buf.contentVersion, textVersion: buf.textVersion, baseKey, pointLine: opts.pointLine };
   win.lineEls = new Map(els.map((el, i) => [i, el]));
 }
 
@@ -1085,7 +1297,8 @@ export function renderView(win, selected, point) {
 
   // What the lines show, and (separately) what depends on the cursor line: when only the
   // cursor moved to another line, the existing lines are patched and nothing is recomputed.
-  const key = `${epoch}|${buf.version}|${first}|${last}|${gutterChars}|${signChars}|${tabWidth}|${wrapped}|${lh}|${cw}`;
+  const baseKey = `${epoch}|${gutterChars}|${signChars}|${tabWidth}|${wrapped}|${lh}|${cw}`;
+  const key = `${baseKey}|${buf.version}|${first}|${last}`;
   const chromeKey = `${hl ? pos.line : -1}|${numbers === 'relative' ? pos.line : ''}|${gutterPx}`;
   const opts = { win, gutterChars, numberChars, signChars, gutterPx, numbers, pointLine: pos.line, hl, wrapped };
   let patch = null; // run after the cursor is measured, which then needs no new layout
@@ -1100,7 +1313,7 @@ export function renderView(win, selected, point) {
     win.chromeKey = chromeKey;
     if (wrapped) {
       win.truncRender = null;
-      renderWrappedLines(win, buf, opts);
+      renderWrappedLines(win, buf, opts, baseKey);
       setStyle(win.linesEl, 'transform', '');
     } else {
       win.wrappedRender = null;
@@ -1184,12 +1397,20 @@ export function renderView(win, selected, point) {
     if (cursor.className !== className) cursor.className = className;
     if (cursor.textContent !== text) cursor.textContent = text;
     if (buf.mixedFonts && geom.fontEl && typeof getComputedStyle === 'function') {
-      const cs = getComputedStyle(geom.fontEl);
-      setStyle(cursor, 'font-family', cs.fontFamily);
-      setStyle(cursor, 'font-size', cs.fontSize);
-      setStyle(cursor, 'font-weight', cs.fontWeight);
-      setStyle(cursor, 'font-style', cs.fontStyle);
+      const lineEl = win.lineEls.get(pos.line);
+      const fontKey = `${epoch}|${lh}|${lineEl?.className ?? ''}|${geom.fontEl.tagName}|${geom.fontEl.className ?? ''}|${geom.fontEl.getAttribute?.('style') ?? ''}`;
+      let font = win.cursorFontCache?.buf === buf && win.cursorFontCache.key === fontKey ? win.cursorFontCache : null;
+      if (!font) {
+        const cs = getComputedStyle(geom.fontEl);
+        font = { buf, key: fontKey, family: cs.fontFamily, size: cs.fontSize, weight: cs.fontWeight, style: cs.fontStyle };
+        win.cursorFontCache = font;
+      }
+      setStyle(cursor, 'font-family', font.family);
+      setStyle(cursor, 'font-size', font.size);
+      setStyle(cursor, 'font-weight', font.weight);
+      setStyle(cursor, 'font-style', font.style);
     } else {
+      win.cursorFontCache = null;
       setStyle(cursor, 'font-family', '');
       setStyle(cursor, 'font-size', '');
       setStyle(cursor, 'font-weight', '');
@@ -1238,10 +1459,12 @@ function wrappedCursorGeometry(win, buf, pos, lineText, tabWidth, gutterPx) {
   if (!lineEl?.isConnected) return fallback();
   const lt = lineEl.querySelector('.lt');
   if (!lt) return fallback();
-  const bodyRect = body.getBoundingClientRect();
+  const bodyRect = win.geom?.rect ?? body.getBoundingClientRect();
+  const scrollLeft = win.geom?.scrollLeft ?? body.scrollLeft;
+  const scrollTop = win.geom?.scrollTop ?? body.scrollTop;
   const at = (rect, w, h, fontEl = null) => ({
-    cx: rect.left - bodyRect.left + body.scrollLeft,
-    cy: rect.top - bodyRect.top + body.scrollTop,
+    cx: rect.left - bodyRect.left + scrollLeft,
+    cy: rect.top - bodyRect.top + scrollTop,
     w,
     h: h || lh,
     fontEl,

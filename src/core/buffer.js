@@ -19,6 +19,8 @@ export class Buffer {
     this.text = new Text('');
     this.version = 0;            // increments on any change (text, overlays, props)
     this.textVersion = 0;        // increments on text changes only
+    this.contentVersion = 0;     // increments on non-text invalidations (touch, setText, overlays, ...)
+    this.lineEdits = [];         // recent line splices: { textVersion, start, oldEnd, newEnd }
     this.markers = new Set();
     this.overlays = new Set();
     this.decorators = [];        // (buf, line, lineStart, lineText) => [{ from, to, face, priority }]
@@ -60,10 +62,13 @@ export class Buffer {
     offset = this.text.clamp(offset);
     this.checkWritable(opts, offset);
     runHooks('before-change-functions', this, offset, offset);
+    const startLine = this.text.lineAt(offset);
     this.text.insert(offset, str);
+    let newlines = 0;
+    for (let i = str.indexOf('\n'); i >= 0; i = str.indexOf('\n', i + 1)) newlines++;
     adjustMarkersForInsert(this, offset, str.length);
     if (opts.undo !== false) recordChange(this, { from: offset, removed: '', inserted: str });
-    this.changed(offset, offset + str.length, 0);
+    this.changed(offset, offset + str.length, 0, { lineEdit: { start: startLine, oldEnd: startLine, newEnd: startLine + newlines } });
     return offset + str.length;
   }
 
@@ -76,10 +81,12 @@ export class Buffer {
     from = this.editableFrom(from, to, opts);
     this.checkWritable(opts, from);
     runHooks('before-change-functions', this, from, to);
+    const startLine = this.text.lineAt(from);
+    const oldEndLine = this.text.lineAt(to);
     const removed = this.text.delete(from, to);
     adjustMarkersForDelete(this, from, to);
     if (opts.undo !== false) recordChange(this, { from, removed, inserted: '' });
-    this.changed(from, from, removed.length);
+    this.changed(from, from, removed.length, { lineEdit: { start: startLine, oldEnd: oldEndLine, newEnd: startLine } });
     return removed;
   }
 
@@ -127,18 +134,28 @@ export class Buffer {
     this.insertText(at, str, { inhibitReadOnly: true, undo: false });
   }
 
-  changed(from, to, oldLen, { setModified = true } = {}) {
+  changed(from, to, oldLen, { setModified = true, lineEdit = null } = {}) {
     this.textVersion++;
+    if (lineEdit) {
+      this.lineEdits.push({ textVersion: this.textVersion, ...lineEdit });
+      if (this.lineEdits.length > 64) this.lineEdits.shift();
+    } else {
+      this.contentVersion++;
+      this.lineEdits.length = 0;
+    }
     if (setModified && !this.modified) {
       this.modified = true;
       runHooks('first-change-hook', this);
     }
     runHooks('after-change-functions', this, from, to, oldLen);
-    this.touch();
+    this.version++;
+    scheduleRedisplay();
   }
 
   touch() {
     this.version++;
+    this.contentVersion++;
+    this.lineEdits.length = 0;
     scheduleRedisplay();
   }
 
