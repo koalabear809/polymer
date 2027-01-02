@@ -61,6 +61,7 @@ function makeFakeElement(tag) {
       if (s) el.appendChild(makeTextNode(s));
     },
     getAttribute() { return ''; },
+    addEventListener() {},
     closest(sel) {
       let cur = el;
       while (cur && cur.nodeType === 1) {
@@ -72,6 +73,9 @@ function makeFakeElement(tag) {
     getBoundingClientRect() { return { left: 0, top: 0, right: 200, bottom: 20, width: 200, height: 20 }; },
     querySelector(sel) {
       if (sel === '.lt') return children.find((c) => c.nodeType === 1 && c.classList.contains('lt')) ?? null;
+      if (sel === 'video' || sel === 'audio') {
+        return children.find((c) => c.nodeType === 1 && c.tagName === sel.toUpperCase()) ?? null;
+      }
       return null;
     },
     appendChild(child) {
@@ -320,5 +324,55 @@ test('renderView wrapped incremental path only decorates edited line and updates
     assert.equal(win.linesEl.children.length, 5);
     assert.equal(win.lineEls.get(0), line0El);
     assert.equal(win.lineEls.get(4), inputEl);
+  });
+});
+
+test('renderView renders inline video and audio players and reuses elements across line shifts', () => {
+  withFakeDom(() => {
+    const b = new Buffer('*test-media*');
+    b.locals.set('truncate-lines', false);
+    b.locals.set('display-line-numbers', false);
+    b.setText('see clip\nlisten');
+
+    const mediaByLine = new Map([
+      [0, [{ src: 'polymer-media://localhost/vid1', kind: 'video', mime: 'video/mp4', label: 'demo.mp4' }]],
+      [1, [{ src: 'polymer-media://localhost/aud1', kind: 'audio', mime: 'audio/wav', label: 'voice.wav' }]],
+    ]);
+    b.decorators.push((_buf, line) => (mediaByLine.get(line) ?? []).map((media) => ({ media })));
+
+    const win = {
+      buffer: b,
+      bodyEl: makeFakeElement('div'),
+      spacerEl: makeFakeElement('div'),
+      linesEl: makeFakeElement('div'),
+      cursorEl: makeFakeElement('div'),
+      lineEls: new Map(),
+      geom: { viewH: 400, viewW: 600, scrollTop: 0, scrollLeft: 0, rect: { left: 0, top: 0, right: 600, bottom: 400 }, maxTop: Infinity, maxLeft: Infinity },
+    };
+
+    renderView(win, true, 0);
+    const vidLine = win.lineEls.get(0);
+    const audLine = win.lineEls.get(1);
+    assert.ok(vidLine.classList.contains('has-media'));
+    assert.ok(audLine.classList.contains('has-media'));
+
+    const vidWrap = vidLine.lastChild.firstChild;
+    const audWrap = audLine.lastChild.firstChild;
+    assert.equal(vidWrap.firstChild.tagName, 'VIDEO');
+    assert.equal(vidWrap.firstChild.src, 'polymer-media://localhost/vid1');
+    assert.equal(vidWrap.firstChild.controls, true);
+    assert.equal(audWrap.querySelector('audio').src, 'polymer-media://localhost/aud1');
+    assert.equal(audWrap.firstChild.textContent, 'voice.wav');
+
+    // Shift both media lines down by 1 (simulating streaming text above).
+    mediaByLine.clear();
+    mediaByLine.set(1, [{ src: 'polymer-media://localhost/vid1', kind: 'video', mime: 'video/mp4', label: 'demo.mp4' }]);
+    mediaByLine.set(2, [{ src: 'polymer-media://localhost/aud1', kind: 'audio', mime: 'audio/wav', label: 'voice.wav' }]);
+    b.setText('prepended\nsee clip\nlisten');
+    renderView(win, true, 0);
+
+    // Elements are cached by src so playback state is preserved across redraws/shifts.
+    assert.equal(win.lineEls.get(1).lastChild.firstChild, vidWrap);
+    assert.equal(win.lineEls.get(2).lastChild.firstChild, audWrap);
   });
 });

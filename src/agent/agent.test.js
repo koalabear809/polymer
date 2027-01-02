@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../vim/test-dom.js';
-import { polymerMcpTool, parseAgentLink, permissionFormParams, localImagePath, terminalAuthLaunch } from './agent.js';
+import { polymerMcpTool, parseAgentLink, permissionFormParams, localImagePath, localMediaPath, mediaInfoForPath, terminalAuthLaunch } from './agent.js';
 import { createForm, formContent } from './form.js';
 import { extractPlanApproval, openMarkdownBuffer, openPlanBuffer, syncPoppedMarkdown } from './plan-view.js';
 import { initWindows } from '../core/window.js';
@@ -236,6 +236,35 @@ test('localImagePath resolves local image links and skips non-images, remote URL
   assert.equal(localImagePath('file:///repo/src/Markdown.svelte', '/repo'), null);
   assert.equal(localImagePath('https://example.com/pic.png', '/repo'), null);
   assert.equal(localImagePath('data:image/png;base64,abc', '/repo'), null);
+});
+
+test('localMediaPath and mediaInfoForPath resolve local video/audio links and skip others', () => {
+  assert.equal(
+    localMediaPath('file:///Users/bryan/recordings/demo.mp4', '/repo'),
+    '/Users/bryan/recordings/demo.mp4',
+  );
+  assert.equal(
+    localMediaPath('file:///Users/bryan/voice%20memo.m4a?v=1#t=5', '/repo'),
+    '/Users/bryan/voice memo.m4a',
+  );
+  assert.equal(
+    localMediaPath('assets/preview.webm', '/repo/app'),
+    '/repo/app/assets/preview.webm',
+  );
+  assert.equal(
+    localMediaPath('file:///C:/Users/dev/out.wav', '/repo'),
+    'C:/Users/dev/out.wav',
+  );
+  assert.equal(localMediaPath('file:///repo/pic.png', '/repo'), null);
+  assert.equal(localMediaPath('file:///repo/src/app.js', '/repo'), null);
+  assert.equal(localMediaPath('https://example.com/demo.mp4', '/repo'), null);
+  assert.equal(localMediaPath('data:video/mp4;base64,abc', '/repo'), null);
+
+  assert.deepEqual(mediaInfoForPath('/tmp/a.mp4'), { kind: 'video', mime: 'video/mp4' });
+  assert.deepEqual(mediaInfoForPath('/tmp/a.MOV'), { kind: 'video', mime: 'video/quicktime' });
+  assert.deepEqual(mediaInfoForPath('/tmp/a.mp3'), { kind: 'audio', mime: 'audio/mpeg' });
+  assert.deepEqual(mediaInfoForPath('/tmp/a.opus'), { kind: 'audio', mime: 'audio/ogg' });
+  assert.equal(mediaInfoForPath('/tmp/a.png'), null);
 });
 
 test('terminalAuthLaunch appends method args and merges env maps or name/value arrays', () => {

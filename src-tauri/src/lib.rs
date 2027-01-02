@@ -7,6 +7,7 @@ mod fs;
 #[cfg(target_os = "macos")]
 mod macos;
 mod mcp;
+mod media_host;
 mod net;
 mod process;
 mod terminal;
@@ -90,10 +91,15 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(mcp::McpServer::default())
         .manage(app_host::AppHost::default())
+        .manage(media_host::MediaHost::default())
         .manage(clipboard::ClipboardState::default())
         .register_uri_scheme_protocol("polymer-app", |ctx, request| {
             let host = ctx.app_handle().state::<app_host::AppHost>();
             app_host::handle_protocol_request(&host, request.uri().path())
+        })
+        .register_uri_scheme_protocol("polymer-media", |ctx, request| {
+            let host = ctx.app_handle().state::<media_host::MediaHost>();
+            media_host::handle_protocol_request(&host, &request)
         })
         .invoke_handler(editor_only(Box::new(tauri::generate_handler![
             app_info,
@@ -120,6 +126,8 @@ pub fn run() {
             app_host::app_register,
             app_host::app_update,
             app_host::app_remove,
+            media_host::media_register,
+            media_host::media_remove,
             process::proc_spawn,
             process::proc_write,
             process::proc_kill,

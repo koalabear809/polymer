@@ -207,6 +207,7 @@ function lineDecorations(buf, line, start, text) {
   const virtual = [];  // { at, text, face, before }
   const lineFaces = [];
   const images = [];    // { src, alt }: pictures shown below the line
+  const media = [];     // { src, kind: 'video'|'audio', mime, label }: playable media shown below the line
   const embeds = [];    // { key, build, update }: live DOM widgets shown below the line (e.g. HTML apps)
   let sign = null;      // { text, face, priority }: shown in the sign column
   const graphics = [];  // { svg, at }: drawings over the line's text (see renderLineText)
@@ -238,6 +239,7 @@ function lineDecorations(buf, line, start, text) {
         if (x.sign !== undefined && (!sign || (x.priority ?? 0) >= sign.priority)) sign = { text: String(x.sign), face: x.signFace ?? '', priority: x.priority ?? 0 };
         if (x.lineFace) lineFaces.push(x.lineFace);
       } else if (x.image) images.push(x.image);
+      else if (x.media) media.push(x.media);
       else if (x.embed) embeds.push(x.embed);
       // { tableRow: { cols, gridTemplate, maxWidth } }: render this line's cells as a CSS grid row.
       else if (x.tableRow) tableRow = x.tableRow;
@@ -255,7 +257,7 @@ function lineDecorations(buf, line, start, text) {
   for (const d of globalDecorators) {
     try { applyDecos(d(buf, line, start, text)); } catch (e) { console.error('decorator failed:', e); }
   }
-  return { decos, virtual, lineFaces, images, embeds, graphics, sign, tableRow };
+  return { decos, virtual, lineFaces, images, media, embeds, graphics, sign, tableRow };
 }
 
 function virtualSpan(v) {
@@ -367,8 +369,8 @@ function renderLineText(text, decos, virtual, graphics = [], tableRow = null) {
 /** Everything a rendered line shows (text, decorations, gutter), without building it. */
 function lineData(buf, line, opts, start = buf.lineStart(line)) {
   const text = buf.lineText(line);
-  const { decos, virtual, lineFaces, images, embeds, graphics, sign, tableRow } = lineDecorations(buf, line, start, text);
-  return { line, text, decos, virtual, lineFaces, images, embeds, graphics, sign: opts.signChars ? sign : null, tableRow, ...lineChrome(line, opts) };
+  const { decos, virtual, lineFaces, images, media, embeds, graphics, sign, tableRow } = lineDecorations(buf, line, start, text);
+  return { line, text, decos, virtual, lineFaces, images, media, embeds, graphics, sign: opts.signChars ? sign : null, tableRow, ...lineChrome(line, opts) };
 }
 
 /** The parts of a line that depend on where the cursor is (see patchLine). */
@@ -389,37 +391,39 @@ function lineChrome(line, { numberChars, gutterPx, numbers, pointLine, hl }) {
  * part of it: patchLine updates those in place, so moving the cursor rebuilds nothing.
  */
 const lineSignature = (d) => {
-  if (!d.decos.length && !d.virtual.length && !d.lineFaces.length && !d.images.length && !d.embeds.length && !d.graphics.length && !d.sign && !d.tableRow) {
+  if (!d.decos.length && !d.virtual.length && !d.lineFaces.length && !d.images.length && !d.media.length && !d.embeds.length && !d.graphics.length && !d.sign && !d.tableRow) {
     return d.text;
   }
   return JSON.stringify([
     d.text, d.decos, d.virtual, d.lineFaces,
     d.images.length ? d.images.map((im) => im.src) : null,
+    d.media.length ? d.media.map((m) => m.src) : null,
     d.embeds.length ? d.embeds.map((em) => em.key) : null,
     d.graphics.length ? d.graphics : null,
     d.sign && [d.sign.text, d.sign.face],
     d.tableRow ?? null,
-    d.images.length ? [d.line, d.gutterPx] : (d.embeds.length ? [d.gutterPx] : null), // embeds don't depend on line number
+    d.images.length ? [d.line, d.gutterPx] : ((d.embeds.length || d.media.length) ? [d.gutterPx] : null), // embeds & media don't depend on line number
   ]);
 };
 
-const lineShellKey = (d) => (!d.lineFaces.length && !d.images.length && !d.embeds.length && !d.sign
+const lineShellKey = (d) => (!d.lineFaces.length && !d.images.length && !d.media.length && !d.embeds.length && !d.sign
   ? ''
   : JSON.stringify([
     d.lineFaces,
     d.images.length ? d.images.map((im) => im.src) : null,
+    d.media.length ? d.media.map((m) => m.src) : null,
     d.embeds.length ? d.embeds.map((em) => em.key) : null,
     d.sign && [d.sign.text, d.sign.face],
-    d.images.length ? [d.line, d.gutterPx] : (d.embeds.length ? [d.gutterPx] : null),
+    d.images.length ? [d.line, d.gutterPx] : ((d.embeds.length || d.media.length) ? [d.gutterPx] : null),
   ]));
 
 /**
  * Update an existing wrapped line element in place when its outer shell (line faces, sign,
- * images, embeds) hasn't changed. Keeps the element connected so WebKit preserves its
+ * images, media, embeds) hasn't changed. Keeps the element connected so WebKit preserves its
  * content-visibility layout state and avoids scheduling layOutNow() while typing.
  */
 function updateWrappedLineInPlace(el, d) {
-  if (el.pmShell !== lineShellKey(d) || el.pmHasImages || el.pmHasEmbeds) return false;
+  if (el.pmShell !== lineShellKey(d) || el.pmHasImages || el.pmHasMedia || el.pmHasEmbeds) return false;
   const lt = el.lastChild;
   if (!lt || !lt.classList?.contains('lt')) return false;
   if (!d.decos.length && !d.graphics.length && !d.tableRow) {
@@ -495,6 +499,11 @@ function buildLine(d, win, wrapped) {
     el.classList.add('has-images');
     el.pmHasImages = true;
     el.appendChild(imageBlock(win, d.images, d.gutterPx, d.line));
+  }
+  if (wrapped && d.media.length) {
+    el.classList.add('has-media');
+    el.pmHasMedia = true;
+    el.appendChild(mediaBlock(win, d.media, d.gutterPx));
   }
   if (wrapped && d.embeds.length) {
     el.classList.add('has-embeds');
@@ -877,6 +886,146 @@ function imageBlock(win, images, gutterPx, line) {
   box.style.paddingLeft = `${gutterPx}px`;
   box.dataset.virtual = '1';
   images.forEach((im, k) => box.appendChild(imageElement(win, im, `${line}:${k}:${im.src}`)));
+  return box;
+}
+
+// ---------------------------------------------------------------------------
+// Video & audio players under lines
+//
+// Cached per window by src (not line number) so redraws or streaming text above
+// never reset playback position.
+
+const mediaCaches = new WeakMap(); // window -> Map(src -> wrapper element)
+const mediaWidths = new Map();     // src -> resized width in px
+const MEDIA_CACHE_MAX = 32;
+
+function applyVideoWidth(wrap, video, width) {
+  if (width) {
+    wrap.classList.add('is-resized');
+    video.style.width = `${width}px`;
+    video.style.maxWidth = '100%';
+    video.style.maxHeight = 'none';
+    video.style.height = 'auto';
+  } else {
+    wrap.classList.remove('is-resized');
+    video.style.width = '';
+    video.style.maxWidth = '';
+    video.style.maxHeight = '';
+    video.style.height = '';
+  }
+}
+
+function mediaElement(win, { src, kind, label }) {
+  let cache = mediaCaches.get(win);
+  if (!cache) mediaCaches.set(win, (cache = new Map()));
+  let wrap = cache.get(src);
+  if (!wrap) {
+    const isVideo = kind === 'video';
+    wrap = document.createElement('div');
+    wrap.className = `line-media-wrap ${isVideo ? 'line-video-wrap' : 'line-audio-wrap'}`;
+    wrap.dataset.src = src;
+
+    if (!isVideo && label) {
+      const cap = document.createElement('div');
+      cap.className = 'line-media-label';
+      cap.textContent = label;
+      wrap.appendChild(cap);
+    }
+
+    const el = document.createElement(isVideo ? 'video' : 'audio');
+    el.controls = true;
+    el.preload = 'metadata';
+    if (isVideo) el.playsInline = true;
+    el.addEventListener('loadedmetadata', () => scheduleRedisplay(), { once: true });
+    el.addEventListener('error', () => {
+      wrap.classList.add('broken');
+      el.hidden = true;
+      if (!wrap.querySelector('.line-media-error')) {
+        const err = document.createElement('span');
+        err.className = 'line-media-error';
+        err.textContent = `Could not play ${isVideo ? 'video' : 'audio'}${label ? `: ${label}` : ''}`;
+        wrap.appendChild(err);
+      }
+      scheduleRedisplay();
+    }, { once: true });
+    el.src = src;
+    wrap.appendChild(el);
+
+    if (isVideo) {
+      const handle = document.createElement('span');
+      handle.className = 'line-media-resize';
+      handle.title = 'Drag to resize (double-click to reset)';
+      let drag = null;
+      handle.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+      handle.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = el.getBoundingClientRect();
+        const containerW = wrap.parentElement?.clientWidth || rect.width;
+        const ratio = rect.height > 0 ? rect.width / rect.height : 16 / 9;
+        drag = {
+          sx: e.clientX,
+          sy: e.clientY,
+          sw: rect.width,
+          sh: rect.height,
+          ratio,
+          maxW: Math.max(160, containerW),
+        };
+        wrap.classList.add('is-resizing');
+        handle.setPointerCapture?.(e.pointerId);
+      });
+      handle.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const dx = e.clientX - drag.sx;
+        const dy = -(e.clientY - drag.sy) * drag.ratio;
+        const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+        const nextW = Math.round(Math.max(160, Math.min(drag.maxW, drag.sw + delta)));
+        mediaWidths.set(src, nextW);
+        applyVideoWidth(wrap, el, nextW);
+      });
+      const endDrag = (e) => {
+        if (!drag) return;
+        e.preventDefault();
+        e.stopPropagation();
+        drag = null;
+        wrap.classList.remove('is-resizing');
+        scheduleRedisplay();
+      };
+      handle.addEventListener('pointerup', endDrag);
+      handle.addEventListener('pointercancel', endDrag);
+      handle.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        mediaWidths.delete(src);
+        applyVideoWidth(wrap, el, null);
+        scheduleRedisplay();
+      });
+      if (mediaWidths.has(src)) applyVideoWidth(wrap, el, mediaWidths.get(src));
+      wrap.appendChild(handle);
+    }
+
+    cache.set(src, wrap);
+    if (cache.size > MEDIA_CACHE_MAX) cache.delete(cache.keys().next().value);
+  } else {
+    cache.delete(src);
+    cache.set(src, wrap);
+    if (kind === 'video') {
+      const video = wrap.querySelector('video');
+      if (video) applyVideoWidth(wrap, video, mediaWidths.get(src) ?? null);
+    }
+  }
+  return wrap;
+}
+
+function mediaBlock(win, items, gutterPx) {
+  const box = document.createElement('div');
+  box.className = 'line-media';
+  box.style.paddingLeft = `${gutterPx}px`;
+  box.dataset.virtual = '1';
+  for (const item of items) box.appendChild(mediaElement(win, item));
   return box;
 }
 

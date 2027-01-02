@@ -22,9 +22,9 @@ import { selectedWindow, setWindowBuffer, displayBuffer, windowList } from '../c
 import { completingRead, readString } from '../core/helm/helm.js';
 import { message } from '../core/echo.js';
 import { PolymerError } from '../core/errors.js';
-import { invoke, isTauri } from '../core/host.js';
+import { invoke, isTauri, appInfo } from '../core/host.js';
 import {
-  expandFileName, abbreviateFileName, pathInfo, basename, asDirectory, makeDirectory, writeTextFile, listDirectory,
+  expandFileName, abbreviateFileName, pathInfo, basename, asDirectory, makeDirectory, writeTextFile, listDirectory, extension,
 } from '../core/files.js';
 import { AcpClient } from './acp.js';
 import { viewMetrics, fillColumnLimit, gutterPixels, textScale, invalidateAllViews } from '../core/view.js';
@@ -69,6 +69,7 @@ defvar('agent-default-mode', null, { doc: 'Mode ID to switch new agent sessions 
 defvar('agent-wrap-column', 0, { doc: 'Hard-wrap agent text at this column so wrapped lines are real lines: "auto" (window width), a number, or 0 to disable (default; agent buffers soft-wrap and reflow on resize).' });
 defvar('agent-render-markdown', true, { doc: 'Show the agent\'s Markdown formatted (markup hidden, lists as bullets, styled tables) rather than as raw text with highlighting. Saved transcripts are always the raw Markdown.' });
 defvar('agent-inline-images', true, { doc: 'Render inline previews below local image links (e.g. [shot.png](file:///path/shot.png)) in assistant responses, in addition to ![alt](src).' });
+defvar('agent-inline-media', true, { doc: 'Render inline video and audio players below local media links (e.g. [demo.mp4](file:///path/demo.mp4), [clip.wav](./clip.wav)) in assistant responses.' });
 defvar('agent-table-style', 'ui', {
   doc: 'How Markdown tables are rendered in agent buffers: "ui" (default; styled HTML grid cells that work nicely with proportional fonts and wrap natively) or "box" (classic monospace box-drawing characters).',
 });
@@ -437,22 +438,123 @@ function releaseImage(a, im) {
   a.imageObjs.delete(im);
 }
 
-/** Free every blob URL the agent made. */
+/** Free every blob URL and registered media token the agent made. */
 function releaseImages(a) {
   for (const im of a.imageObjs) releaseImage(a, im);
   for (const url of a.fileImages.values()) if (url) URL.revokeObjectURL(url);
   a.fileImages.clear();
+  for (const m of a.mediaObjs ?? []) {
+    if (m.url) URL.revokeObjectURL(m.url);
+    delete m.url;
+  }
+  a.mediaObjs?.clear();
+  if (a.fileMedia) {
+    for (const entry of a.fileMedia.values()) {
+      if (entry?.id && isTauri) invoke('media_remove', { id: entry.id }).catch(() => {});
+    }
+    a.fileMedia.clear();
+  }
+}
+
+const VIDEO_MIME = {
+  mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm',
+  mov: 'video/quicktime', ogv: 'video/ogg', mkv: 'video/x-matroska', avi: 'video/x-msvideo',
+};
+const AUDIO_MIME = {
+  mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac',
+  ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', weba: 'audio/webm',
+};
+
+/** { kind: 'video' | 'audio', mime } for a supported media file path, or null. */
+export function mediaInfoForPath(path) {
+  const ext = extension(path).toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(VIDEO_MIME, ext)) return { kind: 'video', mime: VIDEO_MIME[ext] };
+  if (Object.prototype.hasOwnProperty.call(AUDIO_MIME, ext)) return { kind: 'audio', mime: AUDIO_MIME[ext] };
+  return null;
+}
+
+function resolveLocalUrlPath(src, cwd = '/') {
+  if (!src) return null;
+  if (/^[a-z][\w+.-]+:/i.test(src) && !/^file:/i.test(src)) return null; // http:, https:, ... (C: has a 1-letter scheme, so it falls through)
+  let path = src.replace(/^file:\/\//i, '').split(/[?#]/)[0];
+  try { path = decodeURIComponent(path); } catch { /* keep it as written */ }
+  if (/^\/[A-Za-z]:/.test(path)) path = path.slice(1); // file:///C:/x -> C:/x
+  return expandFileName(path.replace(/\\/g, '/'), asDirectory(cwd));
 }
 
 /** Resolve a local image URL/path (file://, absolute, or relative to cwd), or return null. */
 export function localImagePath(src, cwd = '/') {
   if (!src || /^data:image\//i.test(src)) return null;
-  if (/^[a-z][\w+.-]+:/i.test(src) && !/^file:/i.test(src)) return null; // http:, https:, ... (C: has a 1-letter scheme, so it falls through)
-  let path = src.replace(/^file:\/\//i, '').split(/[?#]/)[0];
-  try { path = decodeURIComponent(path); } catch { /* keep it as written */ }
-  if (/^\/[A-Za-z]:/.test(path)) path = path.slice(1); // file:///C:/x -> C:/x
-  path = expandFileName(path.replace(/\\/g, '/'), asDirectory(cwd));
-  return imageMimeType(path) ? path : null;
+  const path = resolveLocalUrlPath(src, cwd);
+  return path && imageMimeType(path) ? path : null;
+}
+
+/** Resolve a local video/audio URL/path (file://, absolute, or relative to cwd), or return null. */
+export function localMediaPath(src, cwd = '/') {
+  if (!src || /^data:(video|audio)\//i.test(src)) return null;
+  const path = resolveLocalUrlPath(src, cwd);
+  return path && mediaInfoForPath(path) ? path : null;
+}
+
+let cachedMediaBaseUrl = null;
+async function mediaBaseUrl() {
+  if (cachedMediaBaseUrl) return cachedMediaBaseUrl;
+  if (!isTauri) return null;
+  try {
+    const info = await appInfo();
+    cachedMediaBaseUrl = info?.platform === 'windows' ? 'http://polymer-media.localhost/' : 'polymer-media://localhost/';
+  } catch {
+    cachedMediaBaseUrl = 'polymer-media://localhost/';
+  }
+  return cachedMediaBaseUrl;
+}
+
+/** A blob: URL for a video/audio content block { mimeType, data (base64) }, cached on the object. */
+function mediaUrl(a, item) {
+  if (!item.url) {
+    const bin = atob(item.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const fallback = item.type === 'video' ? 'video/mp4' : 'audio/mpeg';
+    item.url = URL.createObjectURL(new Blob([bytes], { type: item.mimeType || fallback }));
+    a.mediaObjs.add(item);
+  }
+  return item.url;
+}
+
+/**
+ * Media descriptor ({ src, kind, mime, label }) for a video/audio link or `data:` URL.
+ * Local files are registered with Rust's `polymer-media://` protocol so seeking/streaming
+ * uses HTTP Range requests without loading the whole file into JS memory.
+ */
+function markdownMediaEntry(b, src, alt) {
+  if (!src) return null;
+  const dataMatch = /^data:(video|audio)\/([^;,]+)/i.exec(src);
+  if (dataMatch) {
+    const kind = dataMatch[1].toLowerCase();
+    return { src, kind, mime: `${kind}/${dataMatch[2].toLowerCase()}`, label: alt || kind };
+  }
+  const path = localMediaPath(src, b.agent.cwd);
+  if (!path || !isTauri) return null;
+  const info = mediaInfoForPath(path);
+  const { fileMedia } = b.agent;
+  if (fileMedia.has(path)) {
+    const entry = fileMedia.get(path);
+    return entry ? { ...entry, label: alt && alt !== src ? alt : entry.label } : null;
+  }
+  fileMedia.set(path, null);
+  Promise.all([mediaBaseUrl(), invoke('media_register', { path })])
+    .then(([base, id]) => {
+      if (fileMedia.get(path) !== null || !b.live) {
+        if (id) invoke('media_remove', { id }).catch(() => {});
+        return;
+      }
+      if (!base || !id) return;
+      fileMedia.set(path, { id, src: `${base}${id}`, kind: info.kind, mime: info.mime, label: basename(path) });
+      scheduleRedraw(b);
+    })
+    .catch(() => {});
+  return null;
 }
 
 /**
@@ -710,20 +812,32 @@ function render(b) {
       shown.forEach((l, k) => push(l, { decos: [{ from: 0, to: l.length, face: 'agent-user' }], item, ...(k === shown.length - 1 ? { images } : {}) }));
     } else if (item.type === 'assistant') {
       const inlineImages = getVarOr('agent-inline-images', true, b);
+      const inlineMedia = getVarOr('agent-inline-media', true, b);
       for (const l of assistantMarkdown(b, item, wrapAt ?? windowColumns(b))) {
-        const seen = new Set();
+        const seenImages = new Set();
         const images = [];
+        const seenMedia = new Set();
+        const media = [];
         for (const d of l.decos) {
+          if (inlineMedia && d.url && (localMediaPath(d.url, a.cwd) || /^data:(video|audio)\//i.test(d.url))) {
+            const entry = markdownMediaEntry(b, d.url, d.alt);
+            if (entry && !seenMedia.has(entry.src)) {
+              seenMedia.add(entry.src);
+              media.push(entry);
+            }
+            continue;
+          }
           if (!d.picture && !(inlineImages && d.url && localImagePath(d.url, a.cwd))) continue;
           const src = markdownImageUrl(b, d.url);
-          if (!src || seen.has(src)) continue;
-          seen.add(src);
+          if (!src || seenImages.has(src)) continue;
+          seenImages.add(src);
           images.push({ src, alt: d.alt ?? d.url });
         }
         push(l.text, {
           decos: l.decos,
           item,
           images,
+          ...(media.length ? { media } : {}),
           ...(l.lineFace ? { lineFace: l.lineFace } : {}),
           ...(l.table ? { table: l.table } : {}),
         });
@@ -732,6 +846,12 @@ function render(b) {
       const src = item.data ? imageUrl(a, item) : null;
       const label = src ? '[image]' : `[image: ${item.uri ?? item.mimeType}]`;
       push(label, { decos: [{ from: 0, to: label.length, face: 'agent-dim' }], item, images: src ? [{ src, alt: 'image' }] : [] });
+    } else if (item.type === 'video' || item.type === 'audio') {
+      const entry = item.data
+        ? { src: mediaUrl(a, item), kind: item.type, mime: item.mimeType || (item.type === 'video' ? 'video/mp4' : 'audio/mpeg'), label: item.uri ? basename(item.uri) : item.type }
+        : (item.uri ? markdownMediaEntry(b, item.uri, basename(item.uri)) : null);
+      const label = entry ? `[${item.type}]` : `[${item.type}: ${item.uri ?? item.mimeType}]`;
+      push(label, { decos: [{ from: 0, to: label.length, face: 'agent-dim' }], item, ...(entry ? { media: [entry] } : {}) });
     } else if (item.type === 'thought') {
       const thoughtLevel = getVarOr('agent-thought-level', 'full', b);
       if (thoughtLevel !== 'none') {
@@ -1185,8 +1305,8 @@ function onUpdate(b, { update }) {
   if (!update) return;
   switch (update.sessionUpdate) {
     case 'agent_message_chunk': {
-      if (update.content?.type === 'image') {
-        a.items.push({ type: 'image', mimeType: update.content.mimeType, data: update.content.data, uri: update.content.uri });
+      if (update.content?.type === 'image' || update.content?.type === 'video' || update.content?.type === 'audio') {
+        a.items.push({ type: update.content.type, mimeType: update.content.mimeType, data: update.content.data, uri: update.content.uri });
         break;
       }
       const item = lastItem(a, 'assistant') ?? (a.items.push({ type: 'assistant', text: '' }), a.items.at(-1));
@@ -1732,6 +1852,7 @@ export async function openAgent({ name = getVarOr('agent-default', 'claude-code'
     tokens: { input: 0, output: 0 }, // Token usage tracking
     attachments: [], nextImage: 1, // pasted images waiting to be sent: [{ n, mimeType, data }]
     imageObjs: new Set(), fileImages: new Map(), // blob URLs to free (see releaseImages)
+    mediaObjs: new Set(), fileMedia: new Map(),  // media blob URLs & polymer-media tokens
     apps: [],
     diagrams: [],
     redrawNow: null,
@@ -1751,12 +1872,13 @@ export async function openAgent({ name = getVarOr('agent-default', 'claude-code'
     }
     const m = buf.agent?.meta?.[line];
     if (!m) return [];
-    if (!m.lineFace && !m.images && !m.embeds && buf.lineText(line) === '') return [{ lineFace: 'agent-gap' }]; // a shorter blank line
+    if (!m.lineFace && !m.images && !m.media && !m.embeds && buf.lineText(line) === '') return [{ lineFace: 'agent-gap' }]; // a shorter blank line
     return [
       ...(m.decos ?? []),
       ...(m.lineFace ? [{ lineFace: m.lineFace }] : []),
       ...(m.table?.ui ? [{ tableRow: { cols: m.table.cols, gridTemplate: m.table.gridTemplate, maxWidth: m.table.maxWidth } }] : []),
       ...(m.images ?? []).map((image) => ({ image })),
+      ...(m.media ?? []).map((media) => ({ media })),
       ...(m.embeds ?? []).map((embed) => ({ embed })),
     ];
   });
@@ -2823,6 +2945,8 @@ export function transcriptMarkdown(b) {
       if (item.images?.length) out.push(`_[${item.images.length} image${item.images.length === 1 ? '' : 's'} attached]_`, '');
     } else if (item.type === 'image') {
       out.push(`_[image${item.uri ? `: ${item.uri}` : ''}]_`, '');
+    } else if (item.type === 'video' || item.type === 'audio') {
+      out.push(`_[${item.type}${item.uri ? `: ${item.uri}` : ''}]_`, '');
     } else if (item.type === 'assistant') {
       out.push(`## ${a.label}`, '', item.text.replace(/\n+$/, ''), '');
     } else if (item.type === 'thought') {
